@@ -171,3 +171,4 @@ pre.mail { white-space: pre-wrap; font-family: inherit; background: #f6f7f9; pad
   header.site .nav-right { gap: 5px; min-width: 0; }
   header.site .nav-right .btn { padding: 5px 7px; font-size: .78rem; white-space: nowrap; }
 }
+h1, h2 { overflow-wrap: anywhere; }

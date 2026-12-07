@@ -133,7 +133,8 @@ function haversineKm(lat1, lng1, lat2, lng2) {
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
-const round2 = x => Math.round((x + Number.EPSILON) * 100) / 100;
+// obchodní zaokrouhlení na haléře (polovina od nuly); toPrecision odstraní chybu binární reprezentace (21.75 * 0.1 = 2.17499…)
+const round2 = x => { const n = Number(Number(x).toPrecision(12)) * 100; return Math.sign(n) * Math.round(Math.abs(n) + 1e-9) / 100 || 0; };
 const isEmail = s => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(s || ''));
 const isPhone = s => /^\+?\d{9,15}$/.test(String(s || '').replace(/[\s\-().\/]/g, ''));
 

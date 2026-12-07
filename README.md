@@ -61,6 +61,8 @@ PORT=3101 DATA_DIR=/tmp/cmyk-test node server.js &
 BASE_URL=http://localhost:3101 node tests/e2e/customer.e2e.js   # obdobně printer.e2e.js, admin.e2e.js
 ```
 
+Poslední ověřený stav (čerstvá databáze, `SCHEDULER=0`): zákazník 326/326, tiskárna 452 PASS / 2 WARN (známé omezení kontroly polohy v ČR), provozovatel 490/490. Každou sadu spouštějte na nově spuštěném serveru – limit přihlašovacích odkazů se drží v paměti serveru a testy spotřebovávají demo data (TOP pozice, vyúčtování za aktuální měsíc). Volba `NO_UI=1` vynechá prohlížeč, `SKIP_POLL=1` zkrátí test zákazníka.
+
 ## Proměnné prostředí
 
 - `PORT` (3000),
