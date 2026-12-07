@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Administrace tiskárny – CMYK.cz</title>
+<link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body data-nofooter="1">
+<main class="container">
+  <div id="banner" style="margin-top:20px"></div>
+  <div class="admin-layout">
+    <nav class="admin-nav" id="nav">
+      <button data-tab="orders" class="active">Objednávky <span class="badge mag hidden" id="newCount"></span></button>
+      <button data-tab="profile">Profil firmy</button>
+      <button data-tab="locations">Provozovny</button>
+      <button data-tab="prices">Ceník a služby</button>
+      <button data-tab="billing">Vyúčtování provizí</button>
+    </nav>
+    <div id="content"></div>
+  </div>
+</main>
+<script src="/vendor/leaflet/leaflet.js"></script>
+<script src="/js/common.js"></script>
+<script src="/js/tiskar.js"></script>
+</body>
+</html>

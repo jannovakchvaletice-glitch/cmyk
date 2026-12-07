@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Přihlášení – CMYK.cz</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<main class="container" style="max-width:460px;margin-top:40px">
+  <div class="card">
+    <h1>Přihlášení</h1>
+    <p class="muted small">Pro tiskárny a provozovatele. Zákazníci se nepřihlašují – objednávku sledují přes odkaz z e-mailu.</p>
+    <form id="f">
+      <div class="field"><label for="email">E-mail</label><input id="email" type="email" autocomplete="username" required></div>
+      <div class="field"><label for="password">Heslo</label><input id="password" type="password" autocomplete="current-password" required></div>
+      <button class="btn primary" style="width:100%">Přihlásit</button>
+    </form>
+    <p class="small" style="margin-top:14px">Nemáte účet? <a href="/registrace.html">Registrovat tiskárnu</a></p>
+    <div class="alert info small">Demo účty: <code>admin@cmyk.cz</code> / <code>admin1234</code> (provozovatel), <code>tiskarna1@demo.cmyk.cz</code> / <code>demo1234</code> (tiskárna; obdobně tiskarna2–8).</div>
+  </div>
+</main>
+<script src="/js/common.js"></script>
+<script>
+renderChrome();
+$('#f').onsubmit = async e => {
+  e.preventDefault();
+  try {
+    const r = await api('/api/auth/login', { method: 'POST', body: { email: $('#email').value, password: $('#password').value } });
+    location.href = r.role === 'admin' ? '/admin/' : '/tiskar/';
+  } catch (err) { fail(err); }
+};
+</script>
+</body>
+</html>

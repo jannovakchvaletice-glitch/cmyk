@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Objednat tisk – CMYK.cz</title>
+<link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<main class="container" style="margin-top:24px">
+  <h1>Objednat tisk</h1>
+  <div class="wizard-steps" id="wsteps"><span data-s="1">1. Soubory</span><span data-s="2">2. Parametry tisku</span><span data-s="3">3. Výběr tiskárny</span><span data-s="4">4. Kontakt a platba</span></div>
+
+  <!-- KROK 1 -->
+  <section data-step="1" class="card">
+    <h2>Nahrajte soubory</h2>
+    <div class="dropzone" id="drop">
+      <strong>Přetáhněte soubory sem</strong> nebo klikněte pro výběr<br>
+      <span class="muted small">PDF, DOC/DOCX, ODT, RTF, TXT, PPT/PPTX, XLS/XLSX, JPG, PNG · max. 10 souborů · max. 50 MB/soubor</span>
+      <input type="file" id="fileInput" multiple class="hidden" accept=".pdf,.doc,.docx,.odt,.rtf,.txt,.ppt,.pptx,.odp,.xls,.xlsx,.ods,.jpg,.jpeg,.png">
+    </div>
+    <div id="uploading" class="alert info hidden" style="margin-top:14px">Převádím soubory do PDF a počítám strany…</div>
+    <div class="file-list" id="fileList"></div>
+    <div class="row"><div class="muted" id="pageTotal"></div><div class="spacer"></div><button class="btn primary" id="to2" disabled>Pokračovat</button></div>
+  </section>
+
+  <!-- KROK 2 -->
+  <section data-step="2" class="card hidden">
+    <h2>Parametry tisku</h2>
+    <div class="grid two">
+      <div>
+        <div class="field"><label>Barevnost</label><div class="choice" id="c_color">
+          <label><input type="radio" name="color" value="bw" checked><span>Černobíle</span></label>
+          <label><input type="radio" name="color" value="color"><span>Barevně</span></label></div></div>
+        <div class="field"><label>Strany</label><div class="choice">
+          <label><input type="radio" name="sides" value="simplex" checked><span>Jednostranně</span></label>
+          <label><input type="radio" name="sides" value="duplex"><span>Oboustranně</span></label></div></div>
+        <div class="field"><label>Formát</label><div class="choice">
+          <label><input type="radio" name="paper_size" value="A4" checked><span>A4</span></label>
+          <label><input type="radio" name="paper_size" value="A3"><span>A3</span></label></div></div>
+        <div class="field"><label>Papír (gramáž)</label><div class="choice" id="weights"></div>
+          <div class="muted small">80 g = běžný kancelářský papír; 100–120 g = lepší, méně prosvítá; 160 g a více = tuhý papír / obálky prací.</div></div>
+      </div>
+      <div>
+        <div class="field"><label>Vazba</label><div class="choice">
+          <label><input type="radio" name="binding" value="none" checked><span>Bez vazby</span></label>
+          <label><input type="radio" name="binding" value="ring"><span>Kroužková vazba</span></label></div></div>
+        <div class="field"><label for="copies">Počet kopií</label><input type="number" id="copies" min="1" max="500" value="1" style="max-width:120px"></div>
+        <div class="field"><label><input type="checkbox" id="express"> Expres (za příplatek dle tiskárny)</label></div>
+        <div class="alert info small" id="specSummary"></div>
+      </div>
+    </div>
+    <div class="row"><button class="btn" data-back="1">Zpět</button><div class="spacer"></div><button class="btn primary" id="to3">Zobrazit tiskárny</button></div>
+  </section>
+
+  <!-- KROK 3 -->
+  <section data-step="3" class="hidden">
+    <div class="card">
+      <div class="row">
+        <h2 style="margin:0">Kde chcete tisk vyzvednout?</h2><div class="spacer"></div>
+        <select id="city" style="width:auto"></select>
+        <select id="radius" style="width:auto"><option value="3">do 3 km</option><option value="10">do 10 km</option><option value="30" selected>do 30 km</option><option value="">celá ČR</option></select>
+        <button class="btn small" id="geo">📍 Moje poloha</button>
+      </div>
+    </div>
+    <div class="grid two" style="margin-top:16px">
+      <div>
+        <div class="tabs" id="sortTabs">
+          <button data-sort="distance" class="active">Nejbližší</button>
+          <button data-sort="price">Nejlevnější</button>
+          <button data-sort="speed">Nejrychlejší</button>
+        </div>
+        <div id="offers"></div>
+      </div>
+      <div><div id="offerMap" class="map" style="height:520px;position:sticky;top:80px"></div></div>
+    </div>
+    <div class="row" style="margin-top:12px"><button class="btn" data-back="2">Zpět</button><div class="spacer"></div><button class="btn primary" id="to4" disabled>Pokračovat k objednávce</button></div>
+  </section>
+
+  <!-- KROK 4 -->
+  <section data-step="4" class="hidden">
+    <div class="grid two">
+      <div class="card">
+        <h2>Kontaktní údaje</h2>
+        <p class="muted small">Na e-mail Vám pošleme potvrzení a zprávu, až bude tisk připraven. Telefon slouží tiskárně pro případný dotaz.</p>
+        <div class="field"><label for="email">E-mail *</label><input type="email" id="email" autocomplete="email" required></div>
+        <div class="field"><label for="phone">Telefon *</label><input type="tel" id="phone" autocomplete="tel" placeholder="+420 777 123 456" required></div>
+        <div class="field"><label for="name">Jméno (nepovinné)</label><input id="name" autocomplete="name"></div>
+        <div class="field"><label for="note">Poznámka pro tiskárnu</label><textarea id="note" rows="3" placeholder="např. tisknout jen strany 1–10, desky průhledné…"></textarea></div>
+        <h3>Způsob platby</h3>
+        <div class="choice" style="margin-bottom:12px">
+          <label><input type="radio" name="pay" value="card" checked><span>💳 Platební karta</span></label>
+          <label><input type="radio" name="pay" value="qr"><span>▦ QR platba převodem</span></label>
+        </div>
+        <p class="muted small">Platba je přijímána na účet zvolené tiskárny. Tisk začne po připsání platby.</p>
+        <label class="small" style="font-weight:500"><input type="checkbox" id="consent"> Souhlasím s <a href="/podminky.html" target="_blank">obchodními podmínkami</a> a beru na vědomí <a href="/podminky.html#gdpr" target="_blank">zpracování osobních údajů</a>. Potvrzuji, že k tisku nahraných dokumentů mám oprávnění.</label>
+      </div>
+      <div class="card">
+        <h2>Shrnutí</h2>
+        <div id="finalSummary"></div>
+        <button class="btn primary big" id="submit" style="width:100%;margin-top:16px">Objednat a zaplatit</button>
+        <button class="btn" data-back="3" style="width:100%;margin-top:8px">Zpět na výběr tiskárny</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script src="/vendor/leaflet/leaflet.js"></script>
+<script src="/js/common.js"></script>
+<script src="/js/objednat.js"></script>
+</body>
+</html>

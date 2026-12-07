@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tiskárna – CMYK.cz</title>
+<link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<main class="container" style="margin-top:24px" id="app"></main>
+<script src="/vendor/leaflet/leaflet.js"></script>
+<script src="/js/common.js"></script>
+<script>
+'use strict';
+(async () => {
+  await renderChrome();
+  const meta = await api('/api/meta');
+  let p;
+  try { p = await api('/api/printers/' + encodeURIComponent(new URLSearchParams(location.search).get('id'))); }
+  catch (e) { $('#app').innerHTML = `<div class="alert err">${esc(e.message)}</div>`; return; }
+  document.title = p.name + ' – CMYK.cz';
+  const groups = {};
+  for (const x of p.prices) { const k = `${x.paper_size} ${x.paper_weight} g/m²`; (groups[k] ||= {})[x.color + '_' + x.sides] = x.price; }
+  const cell = v => v != null ? money(v) : '<span class="muted">–</span>';
+  $('#app').innerHTML = `
+    <div class="row"><h1 style="margin:0">${esc(p.name)}</h1><div class="spacer"></div><a class="btn primary" href="/objednat.html">Objednat tisk</a></div>
+    <p class="muted">${esc(p.legal_name)}${p.ico ? ' · IČO ' + esc(p.ico) : ''}</p>
+    ${p.description ? `<p>${esc(p.description)}</p>` : ''}
+    <div class="grid two">
+      <div>
+        <div class="card"><h3>Ceník (Kč za list)</h3>
+          <div class="tbl-wrap"><table class="tbl"><tr><th>Papír</th><th>ČB 1str.</th><th>ČB 2str.</th><th>Barva 1str.</th><th>Barva 2str.</th></tr>
+          ${Object.entries(groups).map(([k, g]) => `<tr><td>${k}</td><td>${cell(g.bw_simplex)}</td><td>${cell(g.bw_duplex)}</td><td>${cell(g.color_simplex)}</td><td>${cell(g.color_duplex)}</td></tr>`).join('')}
+          </table></div>
+          <p class="small" style="margin-top:10px">
+            ${p.bindings.map(b => `${meta.bindings[b.type]}: ${money(b.price)} / ks`).join('<br>') || 'Vazbu tiskárna nenabízí.'}<br>
+            Běžné vyhotovení: do ${p.standard_hours} h${p.express_enabled ? ` · Expres: do ${p.express_hours} h (příplatek ${num(p.express_surcharge_pct)} %)` : ''}<br>
+            ${p.min_order ? `Minimální objednávka: ${money(p.min_order)}` : ''}</p>
+        </div>
+        <div class="card"><h3>Kontakt</h3><p>${p.email ? `E-mail: ${esc(p.email)}<br>` : ''}${p.phone ? `Telefon: ${esc(p.phone)}<br>` : ''}${p.web ? `Web: ${esc(p.web)}` : ''}</p></div>
+      </div>
+      <div>
+        <div id="map" class="map" style="height:300px"></div>
+        ${p.locations.map(l => `<div class="card"><div class="row"><h3 style="margin:0">${esc(l.name)}</h3><div class="spacer"></div>${l.open_now ? '<span class="badge ok">otevřeno</span>' : '<span class="badge">zavřeno</span>'}</div>
+          <p>${esc(l.street)}, ${esc(l.zip || '')} ${esc(l.city)}${l.phone ? '<br>Tel.: ' + esc(l.phone) : ''}</p>${hoursTable(l.hours)}</div>`).join('')}
+      </div>
+    </div>`;
+  const map = makeMap('map');
+  const b = p.locations.map(l => { L.marker([l.lat, l.lng], { icon: pin() }).addTo(map).bindPopup(esc(l.name)); return [l.lat, l.lng]; });
+  if (b.length) map.fitBounds(b, { padding: [40, 40], maxZoom: 15 });
+})().catch(fail);
+</script>
+</body>
+</html>

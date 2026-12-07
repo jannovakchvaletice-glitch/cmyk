@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CMYK.cz – tisk k vyzvednutí bez čekání</title>
+<link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<section class="hero">
+  <div class="container">
+    <div>
+      <h1>Pošli tisk online.<br><em>Vyzvedni hotové.</em></h1>
+      <p class="lead">Nahraj soubory, vyber tiskárnu podle ceny, vzdálenosti nebo rychlosti a zaplať kartou či QR kódem. Do tiskárny dojdeš jen jednou – až bude hotovo.</p>
+      <div class="row" style="margin-top:22px">
+        <a href="/objednat.html" class="btn primary big">Objednat tisk</a>
+        <a href="/katalog.html" class="btn big">Najít tiskárnu</a>
+      </div>
+      <p class="muted small" style="margin-top:18px">PDF, Word, PowerPoint, Excel, obrázky · ČB i barevně · jednostranně i oboustranně · A4/A3 · kroužková vazba · expres</p>
+    </div>
+    <div>
+      <div class="row" style="margin-bottom:8px"><strong>Tiskárny na mapě</strong><div class="spacer"></div>
+        <select id="cityJump" style="width:auto"><option value="">Celá ČR</option></select></div>
+      <div id="map" class="map"></div>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="jak-to-funguje">
+  <div class="container">
+    <h2>Jak to funguje</h2>
+    <div class="steps">
+      <div class="card"><h3>Nahraj soubory</h3><p class="muted">Soubory převedeme do PDF a spočítáme strany.</p></div>
+      <div class="card"><h3>Zvol parametry</h3><p class="muted">Barevně/ČB, oboustranně, gramáž, vazba, počet kopií, případně expres.</p></div>
+      <div class="card"><h3>Vyber tiskárnu a zaplať</h3><p class="muted">Porovnej nejbližší, nejlevnější a nejrychlejší nabídky. Platba kartou nebo QR.</p></div>
+      <div class="card"><h3>Vyzvedni</h3><p class="muted">Jakmile je tisk hotový, přijde ti e-mail. Stačí přijít a nahlásit kód objednávky.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="section" style="background:#fff;border-top:1px solid var(--line);border-bottom:1px solid var(--line)">
+  <div class="container grid two" style="align-items:center">
+    <div>
+      <h2>Máte tiskárnu nebo copy centrum?</h2>
+      <p class="muted">Registrace přes IČO s ověřením v ARES. Nastavíte si ceník, provozovny a otevírací dobu, objednávky dostanete zaplacené předem přímo na svůj účet. Provozovateli platíte jen provizi z realizovaných zakázek – žádný paušál.</p>
+      <a href="/registrace.html" class="btn dark">Registrovat tiskárnu</a>
+    </div>
+    <div class="grid two">
+      <div class="card stat"><div class="v">0 Kč</div><div class="l">měsíční poplatek</div></div>
+      <div class="card stat"><div class="v" id="commissionPct">5 %</div><div class="l">provize z realizované zakázky</div></div>
+      <div class="card stat"><div class="v">100 %</div><div class="l">objednávek předem zaplaceno</div></div>
+      <div class="card stat"><div class="v" id="printerCount">–</div><div class="l">tiskáren v katalogu</div></div>
+    </div>
+  </div>
+</section>
+
+<script src="/vendor/leaflet/leaflet.js"></script>
+<script src="/js/common.js"></script>
+<script>
+(async () => {
+  await renderChrome();
+  const [meta, printers] = await Promise.all([api('/api/meta'), api('/api/printers')]);
+  $('#printerCount').textContent = printers.length;
+  $('#commissionPct').textContent = num(meta.commission_pct) + ' %';
+  const sel = $('#cityJump');
+  meta.cities.forEach(c => sel.insertAdjacentHTML('beforeend', `<option value="${c.lat},${c.lng}">${esc(c.name)}</option>`));
+  const map = makeMap('map');
+  const bounds = [];
+  for (const p of printers) for (const l of p.locations) {
+    if (l.lat == null) continue;
+    bounds.push([l.lat, l.lng]);
+    L.marker([l.lat, l.lng], { icon: pin(l.open_now ? '#e6007e' : '#98a2b3') }).addTo(map).bindPopup(
+      `<strong>${esc(p.name)}</strong><br>${esc(l.name)}<br>${esc(l.street)}, ${esc(l.city)}<br>
+       ${l.open_now ? '<span class="badge ok">otevřeno</span>' : '<span class="badge">zavřeno</span>'}
+       ${p.from_price_a4_bw != null ? `<br>A4 ČB od ${money(p.from_price_a4_bw)}` : ''}
+       <br><a href="/tiskarna.html?id=${p.id}">Profil</a> · <a href="/objednat.html">Objednat</a>`);
+  }
+  if (bounds.length) map.fitBounds(bounds, { padding: [30, 30] });
+  sel.onchange = () => { if (!sel.value) return map.fitBounds(bounds, { padding: [30, 30] }); map.setView(sel.value.split(',').map(Number), 13); };
+})().catch(fail);
+</script>
+</body>
+</html>

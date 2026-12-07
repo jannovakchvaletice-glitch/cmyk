@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tiskárny – CMYK.cz</title>
+<link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<main class="container" style="margin-top:24px">
+  <div class="row"><h1 style="margin:0">Katalog tiskáren</h1><div class="spacer"></div>
+    <label for="city" style="margin:0">Město</label><select id="city" style="width:auto"><option value="">Všechna města</option></select></div>
+  <div class="grid two" style="margin-top:18px">
+    <div id="list"></div>
+    <div><div id="map" class="map" style="height:600px;position:sticky;top:80px"></div></div>
+  </div>
+</main>
+<script src="/vendor/leaflet/leaflet.js"></script>
+<script src="/js/common.js"></script>
+<script>
+'use strict';
+let map, layer;
+async function load() {
+  const city = $('#city').value;
+  const printers = await api('/api/printers' + (city ? '?city=' + encodeURIComponent(city) : ''));
+  $('#list').innerHTML = printers.length ? printers.map(p => {
+    const locs = p.locations.filter(l => !city || l.city === city);
+    return `<div class="card">
+      <div class="row"><h3 style="margin:0"><a href="/tiskarna.html?id=${p.id}">${esc(p.name)}</a></h3><div class="spacer"></div>
+      ${p.from_price_a4_bw != null ? `<span class="badge mag">A4 ČB od ${money(p.from_price_a4_bw)}</span>` : ''}</div>
+      <div class="row small" style="margin:8px 0">
+        <span class="badge">ČB</span>${p.services.color ? '<span class="badge">barevně</span>' : ''}${p.services.duplex ? '<span class="badge">oboustranně</span>' : ''}
+        ${p.services.a3 ? '<span class="badge">A3</span>' : ''}${p.services.ring ? '<span class="badge">kroužková vazba</span>' : ''}
+        ${p.express_enabled ? `<span class="badge cyan">expres do ${p.express_hours} h</span>` : ''}
+      </div>
+      ${locs.map(l => `<div class="small">📍 ${esc(l.name)} – ${esc(l.street)}, ${esc(l.city)} ${l.open_now ? '<span class="badge ok">otevřeno</span>' : '<span class="badge">zavřeno</span>'}</div>`).join('')}
+    </div>`;
+  }).join('') : '<div class="alert info">V tomto městě zatím nemáme žádnou tiskárnu.</div>';
+  if (layer) layer.remove();
+  layer = L.layerGroup().addTo(map);
+  const b = [];
+  for (const p of printers) for (const l of p.locations) {
+    if (city && l.city !== city) continue;
+    b.push([l.lat, l.lng]);
+    L.marker([l.lat, l.lng], { icon: pin() }).addTo(layer).bindPopup(`<strong>${esc(p.name)}</strong><br>${esc(l.street)}, ${esc(l.city)}<br><a href="/tiskarna.html?id=${p.id}">Profil tiskárny</a>`);
+  }
+  if (b.length) map.fitBounds(b, { padding: [40, 40], maxZoom: 14 });
+}
+(async () => {
+  await renderChrome();
+  const meta = await api('/api/meta');
+  meta.cities.forEach(c => $('#city').insertAdjacentHTML('beforeend', `<option>${esc(c.name)}</option>`));
+  const q = new URLSearchParams(location.search).get('mesto');
+  if (q) $('#city').value = q;
+  map = makeMap('map');
+  $('#city').onchange = () => load().catch(fail);
+  await load();
+})().catch(fail);
+</script>
+</body>
+</html>

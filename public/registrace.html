@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Registrace tiskárny – CMYK.cz</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<main class="container" style="max-width:720px;margin-top:30px">
+  <h1>Registrace tiskárny</h1>
+  <p class="muted">Registrace je zdarma. Po registraci si v administraci doplníte provozovny, ceník a bankovní účet a profil zveřejníte. Platíte pouze provizi z realizovaných objednávek.</p>
+  <div class="card">
+    <h3>1. Identifikace podle IČO</h3>
+    <div class="row"><input id="ico" placeholder="IČO (8 číslic)" inputmode="numeric" maxlength="8" style="max-width:200px"><button class="btn cyan" id="aresBtn">Načíst z ARES</button></div>
+    <div id="aresOut" style="margin-top:12px"></div>
+  </div>
+  <form class="card hidden" id="regForm">
+    <h3>2. Údaje a přístup</h3>
+    <div class="grid two">
+      <div class="field"><label>Obchodní firma</label><input id="name" required></div>
+      <div class="field"><label>Obchodní název pro zákazníky (nepovinné)</label><input id="brand" placeholder="např. Copy centrum U Školy"></div>
+    </div>
+    <div class="field"><label>Sídlo</label><input id="legal_address"></div>
+    <div class="grid two">
+      <div class="field"><label>Kontaktní osoba</label><input id="contact_name"></div>
+      <div class="field"><label>Telefon</label><input id="phone" type="tel"></div>
+      <div class="field"><label>E-mail (přihlášení a objednávky) *</label><input id="email" type="email" required autocomplete="username"></div>
+      <div class="field"><label>Heslo * (min. 8 znaků)</label><input id="password" type="password" required minlength="8" autocomplete="new-password"></div>
+    </div>
+    <label class="small" style="font-weight:500"><input type="checkbox" id="consent"> Souhlasím s <a href="/podminky.html#tiskarny" target="_blank">podmínkami pro tiskárny</a> včetně provize z realizovaných objednávek a se zpracováním osobních údajů.</label>
+    <button class="btn primary" style="margin-top:14px">Vytvořit účet tiskárny</button>
+  </form>
+</main>
+<script src="/js/common.js"></script>
+<script>
+'use strict';
+renderChrome();
+$('#aresBtn').onclick = async () => {
+  const ico = $('#ico').value.trim();
+  $('#aresOut').innerHTML = '<span class="muted">Ověřuji v ARES…</span>';
+  try {
+    const r = await api('/api/ares/' + encodeURIComponent(ico));
+    if (r.ok) {
+      $('#aresOut').innerHTML = `<div class="alert ok"><strong>${esc(r.name)}</strong><br>${esc(r.legal_address || '')}${r.dic ? '<br>DIČ: ' + esc(r.dic) : ''}<br><span class="small">Údaje ověřeny v ARES.</span></div>`;
+      $('#name').value = r.name; $('#legal_address').value = r.legal_address || '';
+      $('#name').readOnly = true; $('#legal_address').readOnly = true;
+      $('#regForm').classList.remove('hidden');
+    } else if (r.unavailable) {
+      $('#aresOut').innerHTML = `<div class="alert warn">${esc(r.error)}</div>`;
+      $('#name').readOnly = false; $('#legal_address').readOnly = false;
+      $('#regForm').classList.remove('hidden');
+    } else {
+      $('#aresOut').innerHTML = `<div class="alert err">${esc(r.error)}</div>`;
+      $('#regForm').classList.add('hidden');
+    }
+  } catch (e) { fail(e); }
+};
+$('#ico').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#aresBtn').click(); } };
+$('#regForm').onsubmit = async e => {
+  e.preventDefault();
+  const v = id => $('#' + id).value;
+  try {
+    await api('/api/auth/register-printer', { method: 'POST', body: {
+      ico: v('ico'), name: v('name'), brand: v('brand'), legal_address: v('legal_address'), contact_name: v('contact_name'),
+      phone: v('phone'), email: v('email'), password: v('password'), consent: $('#consent').checked } });
+    location.href = '/tiskar/?vitejte=1';
+  } catch (err) { fail(err); }
+};
+</script>
+</body>
+</html>
