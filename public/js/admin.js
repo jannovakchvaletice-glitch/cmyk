@@ -101,15 +101,14 @@ async function orders(arg = {}) {
     <a class="btn small" id="ordCsv" href="/api/admin/export/orders.csv">Export CSV</a></div>
     <div id="list"></div>`;
   let seq = 0;
+  // stav reklamací (seznam objednávek jej neobsahuje) – načte se jednou při otevření záložky
+  const dmap = {};
+  const dispLoaded = api('/api/admin/disputes').then(disp => { for (const x of disp) if (!dmap[x.code] || x.status === 'open') dmap[x.code] = x.status; }).catch(() => {});
   const load = async () => {
     const my = ++seq; // zahodit odpovědi, které předběhl novější dotaz
-    const [rows, disp] = await Promise.all([
-      api(`/api/admin/orders?q=${encodeURIComponent($('#q').value)}&status=${$('#st').value}`),
-      api('/api/admin/disputes').catch(() => []),
-    ]);
+    const rows = await api(`/api/admin/orders?q=${encodeURIComponent($('#q').value)}&status=${$('#st').value}`);
+    await dispLoaded;
     if (my !== seq || !$('#list')) return;
-    const dmap = {};
-    for (const x of disp) if (!dmap[x.code] || x.status === 'open') dmap[x.code] = x.status;
     $('#list').innerHTML = `<div class="tbl-wrap"><table class="tbl compact"><tr><th>Kód</th><th>Vytvořeno</th><th>Stav</th><th>Tiskárna</th><th>Zákazník</th><th class="right">Cena</th><th class="right">Provize</th><th>Platba</th><th>Vyúčt.</th></tr>
       ${rows.map(o => {
         const disc = (o.discount_printer || 0) + (o.discount_platform || 0);

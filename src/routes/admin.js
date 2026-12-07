@@ -76,7 +76,8 @@ router.get('/dashboard', (_req, res) => {
 router.get('/orders', (req, res) => {
   const q = like(req.query.q);
   const status = String(req.query.status || '');
-  const rows = db.prepare(`SELECT o.*, COALESCE(p.brand, p.name) AS printer_name, l.name AS location_name
+  const rows = db.prepare(`SELECT o.*, COALESCE(p.brand, p.name) AS printer_name, l.name AS location_name,
+      (SELECT d.status FROM disputes d WHERE d.order_id = o.id ORDER BY d.id DESC LIMIT 1) AS dispute_status
     FROM orders o JOIN printers p ON p.id = o.printer_id LEFT JOIN locations l ON l.id = o.location_id
     WHERE (? = '' OR o.status = ?) AND (o.code LIKE ? ESCAPE '\\' OR o.contact_email LIKE ? ESCAPE '\\' OR o.contact_phone LIKE ? ESCAPE '\\' OR COALESCE(o.contact_name,'') LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\' OR COALESCE(p.brand,'') LIKE ? ESCAPE '\\')
     ORDER BY o.id DESC LIMIT 500`).all(status, status, q, q, q, q, q, q);
@@ -532,7 +533,7 @@ router.put('/promotions/:id', (req, res) => {
 // ---------- reklamace ----------
 router.get('/disputes', (req, res) => {
   const st = String(req.query.status || '');
-  res.json(db.prepare(`SELECT d.*, o.code, o.total, o.contact_email, COALESCE(p.brand,p.name) AS printer_name FROM disputes d JOIN orders o ON o.id = d.order_id JOIN printers p ON p.id = o.printer_id
+  res.json(db.prepare(`SELECT d.*, o.code, o.total, o.refunded_amount, o.contact_email, COALESCE(p.brand,p.name) AS printer_name FROM disputes d JOIN orders o ON o.id = d.order_id JOIN printers p ON p.id = o.printer_id
     WHERE (? = '' OR d.status = ?) ORDER BY d.status = 'open' DESC, d.id DESC`).all(st, st));
 });
 router.put('/disputes/:id', (req, res) => {
