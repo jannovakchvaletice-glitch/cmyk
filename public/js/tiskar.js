@@ -516,7 +516,7 @@ async function renderReviews() {
         ${owner && !r.reported ? '<button class="btn small danger" data-report>Nahlásit</button>' : ''}</div>
       ${r.comment ? `<p style="margin:8px 0 0">${esc(r.comment)}</p>` : '<p class="muted small" style="margin:8px 0 0">Bez komentáře.</p>'}
       ${r.reported && r.report_reason ? `<p class="small muted" style="margin:4px 0 0">Důvod nahlášení: ${esc(r.report_reason)}</p>` : ''}
-      ${r.reply ? `<div class="reply small"><strong>Vaše odpověď</strong>${r.replied_at ? ` <span class="muted">· ${fmtDate(r.replied_at)}</span>` : ''}<br>${esc(r.reply)}</div>` : ''}
+      ${r.reply ? `<div class="reply small"><strong>Odpověď tiskárny</strong>${r.replied_at ? ` <span class="muted">· ${fmtDate(r.replied_at)}</span>` : ''}<br>${esc(r.reply)}</div>` : ''}
       ${owner ? `<details style="margin-top:8px"><summary class="small" style="cursor:pointer">${r.reply ? 'Upravit odpověď' : 'Odpovědět'}</summary>
         <textarea rows="2" data-reply maxlength="1000" style="margin-top:6px" placeholder="Děkujeme za hodnocení…">${esc(r.reply || '')}</textarea>
         <div class="row" style="margin-top:6px"><button class="btn small primary" data-save>Uložit odpověď</button>${r.reply ? '<button class="btn small" data-delreply>Smazat odpověď</button>' : ''}<span class="small muted">Odpověď se zobrazí veřejně u hodnocení.</span></div></details>` : ''}
@@ -994,7 +994,7 @@ async function renderAccount() {
   <div class="card"><h3>Měsíční vyúčtování</h3>
     <p class="muted small" style="margin-top:0">Souhrnné daňové doklady za provize a propagaci. Částky: provize a propagace = vaše náklady; strženo bránou a slevy CMYK.cz = již vyrovnáno ve váš prospěch.</p>
     ${inv.length ? `<div class="tbl-wrap"><table class="tbl compact"><tr><th>Doklad / období</th><th class="right">Obj.</th><th class="right">Obrat</th><th class="right">Provize</th><th class="right">Propagace</th><th class="right">Strženo<br>bránou</th><th class="right">Slevy<br>CMYK.cz</th>${showOther ? '<th class="right">Ostatní</th>' : ''}<th class="right">Zůstatek<br>po</th><th class="right">K úhradě</th><th>Stav</th></tr>
-      ${inv.map(i => { const [cls, label] = INVOICE_STATUS[i.status] || ['', i.status]; return `<tr><td><strong>${esc(i.number)}</strong><div class="muted">${esc(monthName(i.period))}${i.due_at && i.status === 'issued' ? ` · splatnost ${fmtDate(i.due_at)}` : ''}</div></td><td class="right">${i.orders_count}</td>
+      ${inv.map(i => { const [cls, label] = i.status === 'settled' && i.balance_after < 0 ? ['warn', 'pod prahem – převedeno do dalšího měsíce'] : (INVOICE_STATUS[i.status] || ['', i.status]); return `<tr><td><strong>${esc(i.number)}</strong><div class="muted">${esc(monthName(i.period))}${i.due_at && i.status === 'issued' ? ` · splatnost ${fmtDate(i.due_at)}` : ''}</div></td><td class="right">${i.orders_count}</td>
         <td class="right">${money(i.base_amount)}</td><td class="right">${money(i.commission_amount)}</td><td class="right">${money(i.boost_amount)}</td><td class="right">${money(i.withheld_amount)}</td><td class="right">${money(i.platform_discount_amount)}</td>${showOther ? `<td class="right">${signed(i.other_amount)}</td>` : ''}
         <td class="right">${signed(i.balance_after)}</td><td class="right"><strong>${i.amount_due ? money(i.amount_due) : '–'}</strong></td><td><span class="badge ${cls}">${label}</span></td></tr>`; }).join('')}</table></div>
       ${inv.some(i => i.status === 'issued') ? `<p class="small">Úhradu pošlete na účet <strong>${esc(a.topup.account || a.topup.iban)}</strong> s variabilním symbolem = číslo dokladu, nebo dluh vyrovnejte předplacením kreditu.</p>` : ''}`
@@ -1064,7 +1064,7 @@ async function renderUsers() {
     $('#banner').insertAdjacentHTML('afterbegin', '<div class="alert ok"><strong>Vítejte!</strong> Účet byl vytvořen. Postupně vyplňte <em>Profil firmy</em> (bankovní účet), <em>Provozovny</em> a <em>Ceník</em> a poté profil zveřejněte.</div>');
     showTab('profile');
   } else showTab(allowedTab(hashTab) ? hashTab : 'board');
-  window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (t !== TAB && allowedTab(t)) showTab(t); });
+  window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (t !== TAB) showTab(allowedTab(t) ? t : TAB); });
   setInterval(poll, 20000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && LAST_UPDATE && Date.now() - LAST_UPDATE > 20000) poll(); });
 })().catch(fail);

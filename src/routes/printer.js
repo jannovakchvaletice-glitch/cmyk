@@ -88,7 +88,8 @@ router.put('/profile', requireOwner, (req, res) => {
     daily_capacity_sheets: num(b.daily_capacity_sheets, p.daily_capacity_sheets, 0, 1000000),
     services_text: b.services_text !== undefined ? str(b.services_text, 2000) : p.services_text,
   };
-  if (upd.super_enabled && upd.super_hours >= upd.express_hours && upd.express_enabled) throw new HttpError(400, 'Super expres musí být rychlejší než běžný expres.');
+  const speedTouched = ['super_enabled', 'super_hours', 'express_hours', 'express_enabled'].some(k => b[k] !== undefined);
+  if (speedTouched && upd.super_enabled && upd.super_hours >= upd.express_hours && upd.express_enabled) throw new HttpError(400, 'Super expres musí být rychlejší než běžný expres.');
   if (!p.ares_verified && b.name !== undefined && str(b.name)) upd.name = str(b.name, 200);
   const changed = Object.fromEntries(Object.entries(upd).filter(([k, v]) => String(p[k] ?? '') !== String(v ?? '')));
   if (Object.keys(changed).length) {
@@ -397,15 +398,19 @@ router.post('/bank-import', (req, res) => {
   const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 2000);
   const results = [];
   for (const line of lines) {
-    const cols = line.split(/[;\t,](?=(?:[^"]*"[^"]*")*[^"]*$)/).map(c => c.replace(/^"|"$/g, '').trim());
-    const vs = cols.find(c => /^\d{1,10}$/.test(c) && c.length >= 6);
+    // oddělovač: středník nebo tabulátor (české výpisy s desetinnou čárkou), jinak čárka
+    const sep = /[;\t]/.test(line) ? /[;\t](?=(?:[^"]*"[^"]*")*[^"]*$)/ : /,(?=(?:[^"]*"[^"]*")*[^"]*$)/;
+    const cols = line.split(sep).map(c => c.replace(/^"|"$/g, '').trim());
+    // VS: přednostně sloupec, který odpovídá objednávce této tiskárny (aby se datum 20261207 nezaměnilo za VS)
+    const vsCands = cols.filter(c => /^\d{6,10}$/.test(c));
+    const vs = vsCands.find(c => db.prepare('SELECT 1 FROM orders WHERE printer_id = ? AND variable_symbol = ?').get(req.user.printer_id, c)) || vsCands[0];
     const amountCol = cols.find(c => /^-?\d{1,7}([.,]\d{1,2})?$/.test(c.replace(/\s/g, '')) && c !== vs);
     if (!vs || !amountCol) { results.push({ line, result: 'skipped', note: 'Řádek neobsahuje VS nebo částku.' }); continue; }
     const amount = Number(amountCol.replace(/\s/g, '').replace(',', '.'));
     const o = db.prepare(`SELECT * FROM orders WHERE printer_id = ? AND variable_symbol = ?`).get(req.user.printer_id, vs);
     if (!o) { results.push({ line, vs, amount, result: 'unmatched', note: 'Objednávka s tímto VS nenalezena.' }); continue; }
     if (o.status !== 'pending_payment') { results.push({ line, vs, amount, code: o.code, result: 'already', note: 'Objednávka již není ve stavu čekání na platbu.' }); continue; }
-    if (amount + 0.005 < o.total) { results.push({ line, vs, amount, code: o.code, result: 'underpaid', note: `Částka je nižší než cena ${o.total.toFixed(2)} Kč.` }); continue; }
+    if (amount + 0.005 < o.total) { results.push({ line, vs, amount, code: o.code, result: 'underpaid', note: `Částka ${amount.toLocaleString('cs-CZ', { minimumFractionDigits: 2 })} Kč je nižší než cena ${o.total.toLocaleString('cs-CZ', { minimumFractionDigits: 2 })} Kč.` }); continue; }
     if (o.payment_method !== 'qr') db.prepare(`UPDATE orders SET payment_method = 'qr' WHERE id = ?`).run(o.id);
     audit(req, 'payment.qr_matched', 'order', o.code, { amount, vs });
     orders.setStatus(req, orders.getOrder(o.id), 'paid', { actor: { type: 'printer', id: req.user.id, label: req.user.email + ' (import výpisu)' } });

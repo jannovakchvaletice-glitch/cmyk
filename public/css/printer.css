@@ -144,3 +144,11 @@ body.printer-admin table.tbl td.right, body.printer-admin table.tbl th.right, bo
 table.tbl.compact th, table.tbl.compact td { font-size: .8rem; padding: 6px 7px; white-space: nowrap; }
 body.printer-admin #content > .tbl-wrap { margin-top: 16px; }
 table.tbl.compact th { white-space: normal; vertical-align: bottom; }
+body.printer-admin .grid > * { min-width: 0; }
+@media (max-width: 480px) {
+  body.printer-admin header.site .container { gap: 10px; padding: 0 12px; }
+  body.printer-admin header.site .logo { font-size: 1.1rem; }
+  body.printer-admin header.site .logo .dots { display: none; }
+  body.printer-admin header.site .nav-right { gap: 5px; }
+  body.printer-admin header.site .nav-right .btn { padding: 5px 7px; font-size: .78rem; }
+}

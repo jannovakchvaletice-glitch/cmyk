@@ -162,3 +162,12 @@ pre.mail { white-space: pre-wrap; font-family: inherit; background: #f6f7f9; pad
 .kv dt { color: var(--muted); } .kv dd { margin: 0; }
 .code-big { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 1.8rem; font-weight: 800; letter-spacing: 3px; }
 .leaflet-popup-content { font-size: 14px; }
+
+/* úzké displeje: záhlaví se tlačítky účtu se musí vejít do 390 px */
+@media (max-width: 480px) {
+  header.site .container { gap: 10px; padding: 0 12px; }
+  header.site .logo { font-size: 1.1rem; }
+  header.site .logo .dots { display: none; }
+  header.site .nav-right { gap: 5px; min-width: 0; }
+  header.site .nav-right .btn { padding: 5px 7px; font-size: .78rem; white-space: nowrap; }
+}
