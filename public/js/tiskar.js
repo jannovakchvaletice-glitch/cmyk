@@ -297,13 +297,14 @@ const HISTORY_LABELS = {
   'ledger.split_withheld': 'Strženo platební bránou', 'order.file_download': 'Stažen soubor', 'order.package_download': 'Stažen tiskový balík', 'order.message': 'Zpráva',
   'order.invoiced': 'Zahrnuto do vyúčtování', 'order.review': 'Hodnocení zákazníka', 'order.dispute': 'Reklamace', 'dispute.resolve': 'Reklamace vyřízena',
 };
+const HISTORY_KEYS = { total: ['cena', 1], amount: ['částka', 1], method: ['platba:', 0], vs: ['VS', 0], last4: ['karta končící', 0], withheld: ['strženo', 1], payout: ['vyplaceno', 1], file: ['soubor', 0], files: ['souborů:', 0], invoice: ['doklad', 0] };
 function historyLine(h) {
   let det = '';
   try {
     const d = JSON.parse(h.details || 'null');
     if (h.action === 'order.status' && d) det = `${META.status_labels[d.from] || d.from} → ${META.status_labels[d.to] || d.to}${d.reason ? ' (' + d.reason + ')' : ''}`;
-    else if (d && typeof d === 'object') det = Object.entries(d).filter(([, v]) => v !== null && v !== undefined && typeof v !== 'object').map(([k, v]) => `${k}: ${v}`).join(', ');
-    else if (d != null) det = String(d);
+    else if (d && typeof d === 'object') det = Object.entries(d).filter(([k, v]) => HISTORY_KEYS[k] && v !== null && v !== undefined && typeof v !== 'object')
+      .map(([k, v]) => `${HISTORY_KEYS[k][0]} ${HISTORY_KEYS[k][1] ? money(v) : k === 'method' ? (v === 'qr' ? 'QR převod' : 'karta') : v}`).join(', ');
   } catch { det = h.details || ''; }
   return `<div>${dt(h.ts)} – ${esc(HISTORY_LABELS[h.action] || h.action)} <span class="muted">${esc(h.actor_label || h.actor_type || '')}</span>${det ? ` <span class="muted">· ${esc(det)}</span>` : ''}</div>`;
 }
@@ -337,7 +338,7 @@ function paymentInfo(o) {
     } else txt = `Celá částka přišla přímo na váš účet. Provize ${money(o.commission_amount)} zůstává na kontě jako dluh a započte se s další platbou kartou, s předplaceným kreditem nebo v měsíčním vyúčtování.`;
     if (o.discount_platform) txt += ` Sleva CMYK.cz ${money(o.discount_platform)} vám byla připsána na konto.`;
   } else if (o.payment_status === 'refunded') txt = `Platba byla vrácena zákazníkovi${o.refunded_amount ? ` (${money(o.refunded_amount)})` : ''}; provize byla stornována.`;
-  else txt = 'Zatím nezaplaceno.';
+  else txt = o.payment_method === 'qr' ? 'Po připsání platby na váš účet ji potvrďte tlačítkem nebo spárujte v sekci Platby z banky.' : 'Zákazník platbu kartou zatím nedokončil.';
   return `<p class="small" style="margin:0"><strong>${method}</strong> – ${o.payment_status === 'paid' ? 'zaplaceno' + (o.paid_at ? ' ' + dt(o.paid_at) : '') : o.payment_status === 'refunded' ? 'vráceno' : 'nezaplaceno'}.<br>${txt}</p>`;
 }
 function filesTable(o) {
@@ -438,7 +439,10 @@ async function renderBank() {
   $('#bankForm').onsubmit = async e => {
     e.preventDefault();
     try {
-      const r = await api('/api/printer/bank-import', { method: 'POST', body: { csv: $('#csv').value } });
+      // české výpisy používají desetinnou čárku; server ale čárku bere i jako oddělovač sloupců,
+      // proto ji u řádků oddělených středníkem/tabulátorem převedeme na tečku („228,50“ → „228.50“)
+      const csv = $('#csv').value.split(/\r?\n/).map(l => /[;\t]/.test(l) ? l.replace(/(^|[;\t"])\s*(-?[\d ]*\d),(\d{1,2})\s*(?=$|[;\t"])/g, (m, a, i, d) => `${a}${i.replace(/ /g, '')}.${d}`) : l).join('\n');
+      const r = await api('/api/printer/bank-import', { method: 'POST', body: { csv } });
       const cnt = k => r.results.filter(x => x.result === k).length;
       $('#bankRes').innerHTML = `<div class="alert ${r.paid ? 'ok' : 'info'}" style="margin-top:14px">Zpracováno ${pn(r.results.length, 'řádek', 'řádky', 'řádků')}: spárováno ${pn(r.paid, 'platba', 'platby', 'plateb')}${cnt('underpaid') ? `, nedoplatky: ${cnt('underpaid')}` : ''}${cnt('unmatched') ? `, nenalezeno: ${cnt('unmatched')}` : ''}${cnt('skipped') ? `, přeskočeno: ${cnt('skipped')}` : ''}.</div>
         <div class="tbl-wrap"><table class="tbl"><tr><th>Řádek výpisu</th><th>VS</th><th class="right">Částka</th><th>Objednávka</th><th>Výsledek</th><th>Poznámka</th></tr>
@@ -952,6 +956,7 @@ async function renderAccount() {
   const b = a.balance;
   const monthSum = a.month.reduce((s, m) => s + m.s, 0);
   const typeLabel = t => (a.entries.find(e => e.type === t) || {}).label || t;
+  const showOther = inv.some(i => i.other_amount);
   const defAmount = b < 0 ? Math.max(500, Math.ceil(-b / 100) * 100) : 500;
   $('#content').innerHTML = `<div class="card"><h2>Konto a vyúčtování</h2>
     <div class="grid three">
@@ -988,9 +993,9 @@ async function renderAccount() {
   </div>
   <div class="card"><h3>Měsíční vyúčtování</h3>
     <p class="muted small" style="margin-top:0">Souhrnné daňové doklady za provize a propagaci. Částky: provize a propagace = vaše náklady; strženo bránou a slevy CMYK.cz = již vyrovnáno ve váš prospěch.</p>
-    ${inv.length ? `<div class="tbl-wrap"><table class="tbl compact"><tr><th>Doklad</th><th>Období</th><th class="right">Obj.</th><th class="right">Obrat</th><th class="right">Provize</th><th class="right">Propagace</th><th class="right">Strženo bránou</th><th class="right">Slevy CMYK.cz</th><th class="right">Ostatní</th><th class="right">Zůstatek po</th><th class="right">K úhradě</th><th>Stav</th></tr>
-      ${inv.map(i => { const [cls, label] = INVOICE_STATUS[i.status] || ['', i.status]; return `<tr><td><strong>${esc(i.number)}</strong>${i.due_at && i.status === 'issued' ? `<div class="small muted">splatnost ${fmtDate(i.due_at)}</div>` : ''}</td><td>${esc(monthName(i.period))}</td><td class="right">${i.orders_count}</td>
-        <td class="right">${money(i.base_amount)}</td><td class="right">${money(i.commission_amount)}</td><td class="right">${money(i.boost_amount)}</td><td class="right">${money(i.withheld_amount)}</td><td class="right">${money(i.platform_discount_amount)}</td><td class="right">${signed(i.other_amount)}</td>
+    ${inv.length ? `<div class="tbl-wrap"><table class="tbl compact"><tr><th>Doklad / období</th><th class="right">Obj.</th><th class="right">Obrat</th><th class="right">Provize</th><th class="right">Propagace</th><th class="right">Strženo<br>bránou</th><th class="right">Slevy<br>CMYK.cz</th>${showOther ? '<th class="right">Ostatní</th>' : ''}<th class="right">Zůstatek<br>po</th><th class="right">K úhradě</th><th>Stav</th></tr>
+      ${inv.map(i => { const [cls, label] = INVOICE_STATUS[i.status] || ['', i.status]; return `<tr><td><strong>${esc(i.number)}</strong><div class="muted">${esc(monthName(i.period))}${i.due_at && i.status === 'issued' ? ` · splatnost ${fmtDate(i.due_at)}` : ''}</div></td><td class="right">${i.orders_count}</td>
+        <td class="right">${money(i.base_amount)}</td><td class="right">${money(i.commission_amount)}</td><td class="right">${money(i.boost_amount)}</td><td class="right">${money(i.withheld_amount)}</td><td class="right">${money(i.platform_discount_amount)}</td>${showOther ? `<td class="right">${signed(i.other_amount)}</td>` : ''}
         <td class="right">${signed(i.balance_after)}</td><td class="right"><strong>${i.amount_due ? money(i.amount_due) : '–'}</strong></td><td><span class="badge ${cls}">${label}</span></td></tr>`; }).join('')}</table></div>
       ${inv.some(i => i.status === 'issued') ? `<p class="small">Úhradu pošlete na účet <strong>${esc(a.topup.account || a.topup.iban)}</strong> s variabilním symbolem = číslo dokladu, nebo dluh vyrovnejte předplacením kreditu.</p>` : ''}`
       : '<p class="muted">Zatím nebylo vystaveno žádné vyúčtování. První vyúčtování vystavíme po skončení měsíce.</p>'}

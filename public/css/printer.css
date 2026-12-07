@@ -143,3 +143,4 @@ body.printer-admin .grid + .card, body.printer-admin .card + .grid, body.printer
 body.printer-admin table.tbl td.right, body.printer-admin table.tbl th.right, body.printer-admin table.tbl td.nw { white-space: nowrap; }
 table.tbl.compact th, table.tbl.compact td { font-size: .8rem; padding: 6px 7px; white-space: nowrap; }
 body.printer-admin #content > .tbl-wrap { margin-top: 16px; }
+table.tbl.compact th { white-space: normal; vertical-align: bottom; }

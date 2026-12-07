@@ -77,6 +77,6 @@ label.check input { margin-top: 3px; flex: none; }
   .wizard-steps span { min-width: 0; flex: 1 1 40%; font-size: .8rem; }
   .code-big { font-size: 1.4rem; }
   .kv { grid-template-columns: 1fr; }
-  .timeline div { min-width: 0; font-size: .7rem; }
+  .timeline div { min-width: 0; font-size: .6rem; padding-left: 1px; padding-right: 1px; line-height: 1.25; }
 }
 .kv dd { overflow-wrap: anywhere; min-width: 0; }

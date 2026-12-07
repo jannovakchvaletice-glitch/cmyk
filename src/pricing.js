@@ -226,6 +226,9 @@ function quote(printer, spec, ctx = {}) {
   discount_platform += welcome;
   const cap = Math.max(0, round2(base - 1));             // zákazník vždy zaplatí alespoň 1 Kč
   discount_platform = round2(Math.min(discount_platform, cap));
+  // rozdělení skutečně uplatněné slevy platformy (po omezení stropem) na akci a slevu za doporučení
+  const platPromoApplied = platPromo ? round2(Math.min(platPromo.discount, discount_platform)) : 0;
+  const welcomeApplied = round2(Math.max(0, discount_platform - platPromoApplied));
   let credit_used = 0;
   if (ctx.credit > 0) {
     const maxPct = Number(getSetting('credit_max_pct') || 50) / 100;
@@ -235,16 +238,17 @@ function quote(printer, spec, ctx = {}) {
   const total = round2(base - discount_platform);
   const comm = commissionFor(printer, base);
   const notes = [];
-  if (pPromo) notes.push(`${pPromo.name} (−${pPromo.discount} Kč, sleva tiskárny)`);
-  if (platPromo) notes.push(`${platPromo.name} (−${Math.min(platPromo.discount, discount_platform)} Kč, sleva CMYK.cz)`);
-  if (welcome) notes.push(`Sleva za doporučení (−${welcome} Kč)`);
-  if (credit_used) notes.push(`Kredit CMYK.cz (−${credit_used} Kč)`);
+  const kc = v => `${Number(v).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Kč`;
+  if (pPromo) notes.push(`${pPromo.name} (−${kc(pPromo.discount)}, sleva tiskárny)`);
+  if (platPromoApplied) notes.push(`${platPromo.name} (−${kc(platPromoApplied)}, sleva CMYK.cz)`);
+  if (welcomeApplied) notes.push(`Sleva za doporučení (−${kc(welcomeApplied)})`);
+  if (credit_used) notes.push(`Kredit CMYK.cz (−${kc(credit_used)})`);
   return {
     sheets: sh.total, bw_sheets: sh.bw, color_sheets: sh.color,
     unit_price: (colorItem || bwItem).price, bw_unit_price: bwItem ? bwItem.price : null, color_unit_price: colorItem ? colorItem.price : null,
     binding_unit_price: bindingPrice, binding_count: spec.binding !== 'none' ? bindingCount(spec) : 0,
     price_print, price_binding, price_extras: price_extras_r, extras: extrasDetail, price_express, express_pct: surchargePct, price_min_fill,
-    subtotal, discount_printer, discount_platform, credit_used, welcome_used: Math.min(welcome, discount_platform),
+    subtotal, discount_printer, discount_platform, credit_used, welcome_used: welcomeApplied,
     printer_promo: pPromo, platform_promo: platPromo, discount_note: notes.join('; ') || null,
     base, total, commission_pct: comm.pct, commission_amount: comm.amount,
     hours: (spec.speed === 2 ? printer.super_hours : spec.speed === 1 ? printer.express_hours : printer.standard_hours) + capacityDelay,

@@ -455,10 +455,13 @@ router.post('/groups', (req, res) => {
 });
 
 function groupView(g, isAdmin) {
-  const items = db.prepare(`SELECT upload_key, original_name, pages, copies, participant, created_at FROM files WHERE group_id = ? AND (order_id IS NULL OR order_id = ?) AND deleted_at IS NULL ORDER BY id`).all(g.id, g.order_id || 0);
+  const items = db.prepare(`SELECT upload_key, original_name, pages, copies, participant, created_at, color_pages_json FROM files WHERE group_id = ? AND (order_id IS NULL OR order_id = ?) AND deleted_at IS NULL ORDER BY id`).all(g.id, g.order_id || 0);
   return { code: g.code, name: g.name, deadline: g.deadline, status: g.status, is_organizer: isAdmin,
     order: g.order_id ? db.prepare('SELECT code, status FROM orders WHERE id = ?').get(g.order_id) : null,
-    items: items.map(i => ({ ...i, key: isAdmin ? i.upload_key : undefined, upload_key: undefined })) };
+    items: items.map(i => {
+      let color_pages = null; try { color_pages = i.color_pages_json ? JSON.parse(i.color_pages_json) : null; } catch { /* */ }
+      return { ...i, color_pages, color_pages_json: undefined, key: isAdmin ? i.upload_key : undefined, upload_key: undefined };
+    }) };
 }
 const getGroup = req => {
   const g = db.prepare('SELECT * FROM groups WHERE code = ?').get(String(req.params.code || '').toUpperCase());

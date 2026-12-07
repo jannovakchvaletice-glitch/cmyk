@@ -163,7 +163,7 @@ async function removeItem(b) {
 
 function handoff() {
   const g = GRP.group;
-  const files = g.items.map(i => ({ key: i.key, name: i.original_name, pages: i.pages, ok: true, color_pages: null, participant: i.participant }));
+  const files = g.items.map(i => ({ key: i.key, name: i.original_name, pages: i.pages, ok: true, color_pages: Array.isArray(i.color_pages) ? i.color_pages : null, participant: i.participant }));
   const fileCopies = {};
   for (const i of g.items) fileCopies[i.key] = i.copies || 1;
   sessionStorage.setItem('cmyk_prefill', JSON.stringify({
