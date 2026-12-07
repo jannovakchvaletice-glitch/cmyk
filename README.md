@@ -33,6 +33,16 @@ E-maily se neodesílají – ukládají se v konzoli provozovatele (záložka *O
 
 Podrobnosti: [docs/architektura.md](docs/architektura.md), obchodní model: [docs/obchodni-model.md](docs/obchodni-model.md).
 
+## Testy
+
+Tři sady end-to-end testů (Playwright) v `tests/e2e/` – zákazník, tiskárna, konzole provozovatele. Každou spouštějte proti čerstvě založené databázi:
+
+```bash
+DATA_DIR=/tmp/cmyk-test node src/seed.js --reset
+PORT=3101 DATA_DIR=/tmp/cmyk-test node server.js &
+BASE_URL=http://localhost:3101 node tests/e2e/customer.e2e.js   # obdobně printer.e2e.js, admin.e2e.js
+```
+
 ## Proměnné prostředí
 
-`PORT` (3000), `DATA_DIR` (./data), `BASE_URL` (odkazy v e-mailech), `COOKIE_SECURE=1` (za HTTPS), `SOFFICE_BIN`, `SEED_ON_START=0`.
+`PORT` (3000), `DATA_DIR` (./data), `BASE_URL` (odkazy v e-mailech), `COOKIE_SECURE=1` (za HTTPS), `TRUST_PROXY=loopback` (za reverzní proxy na stejném stroji), `SOFFICE_BIN`, `SEED_ON_START=0`.
