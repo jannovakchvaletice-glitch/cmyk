@@ -15,8 +15,12 @@ const CODE = qs.get('kod'), T = qs.get('t');
 const FLOW = ['pending_payment', 'paid', 'accepted', 'done', 'ready', 'picked_up'];
 const FLOW_LABELS = ['Objednáno', 'Zaplaceno', 'Přijato tiskárnou', 'Vytištěno', 'K vyzvednutí', 'Vyzvednuto'];
 
-async function load() {
+let lastSig = null;
+async function load(onlyIfChanged = false) {
   const o = await api(`/api/orders/${encodeURIComponent(CODE)}?t=${encodeURIComponent(T)}`);
+  const sig = o.status + '|' + o.messages.length + '|' + o.payment_status;
+  if (onlyIfChanged && sig === lastSig) return;
+  lastSig = sig;
   const idx = FLOW.indexOf(o.status);
   const l = o.location;
   const hours = l ? (() => { try { const h = JSON.parse(l.hours_json); const out = {}; for (const d in h) out[d] = h[d] ? { text: h[d] } : null; return out; } catch { return {}; } })() : null;
@@ -113,7 +117,7 @@ function bind(o) {
   await renderChrome();
   if (!CODE || !T) { $('#app').innerHTML = '<div class="alert err">Neplatný odkaz na objednávku.</div>'; return; }
   try { await load(); } catch (e) { $('#app').innerHTML = `<div class="alert err">${esc(e.message)}</div>`; }
-  setInterval(() => { if (!document.hidden && !$('#msgBody:focus') && !$('#cardNo:focus')) load().catch(() => {}); }, 30000);
+  setInterval(() => { if (!document.hidden && !$('#msgBody:focus') && !$('#cardNo:focus')) load(true).catch(() => {}); }, 30000);
 })();
 </script>
 </body>

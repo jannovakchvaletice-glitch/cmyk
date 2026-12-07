@@ -59,7 +59,7 @@ const ACTIONS = {
 };
 async function openOrder(code) {
   const o = await api('/api/printer/orders/' + code);
-  const acts = (ACTIONS[o.status] || []).map(([a, l, c]) => `<button class="${c}" data-act="${a}">${l}</button>`).join('');
+  const acts = (ACTIONS[o.status] || []).filter(([a]) => a !== 'confirm_payment' || o.payment_method === 'qr').map(([a, l, c]) => `<button class="${c}" data-act="${a}">${l}</button>`).join('');
   const canCancel = ['pending_payment', 'paid', 'accepted'].includes(o.status);
   const d = openDialog('Objednávka ' + o.code, `
     <div class="row">${statusBadge(o.status, o.status_label)}${o.express ? '<span class="badge err">EXPRES</span>' : ''}<span class="muted small">vytvořeno ${dt(o.created_at)}</span>
@@ -125,7 +125,7 @@ async function renderProfile() {
     e.preventDefault();
     const body = {}; for (const k of ['brand', 'email', 'phone', 'web', 'description', 'bank_account']) body[k] = $('#' + k).value;
     if (!p.ares_verified) body.name = $('#name').value;
-    try { await api('/api/printer/profile', { method: 'PUT', body }); toast('Profil uložen.'); refreshBanner(); renderProfile(); } catch (err) { fail(err); }
+    try { const r = await api('/api/printer/profile', { method: 'PUT', body }); toast(r.notice || 'Profil uložen.', !!r.notice); refreshBanner(); renderProfile(); } catch (err) { fail(err); }
   };
   $('#pwf').onsubmit = async e => {
     e.preventDefault();
@@ -147,7 +147,7 @@ async function renderLocations() {
   $$('[data-edit]').forEach(b => b.onclick = () => editLocation(list.find(l => l.id === +b.dataset.edit)));
   $$('[data-del]').forEach(b => b.onclick = async () => {
     if (!confirm('Smazat provozovnu?')) return;
-    try { const r = await api('/api/printer/locations/' + b.dataset.del, { method: 'DELETE' }); toast(r.deactivated ? 'Provozovna má historii objednávek – byla deaktivována.' : 'Smazáno.'); renderLocations(); refreshBanner(); } catch (e) { fail(e); }
+    try { const r = await api('/api/printer/locations/' + b.dataset.del, { method: 'DELETE' }); if (r.notice) toast(r.notice, true); toast(r.deactivated ? 'Provozovna má historii objednávek – byla deaktivována.' : 'Smazáno.'); renderLocations(); refreshBanner(); } catch (e) { fail(e); }
   });
 }
 
@@ -197,7 +197,7 @@ function editLocation(l) {
     const body = { name: $('#l_name', d).value, street: $('#l_street', d).value, city: $('#l_city', d).value, zip: $('#l_zip', d).value,
       phone: $('#l_phone', d).value, email: $('#l_email', d).value, active: $('#l_active', d).checked, lat, lng, hours };
     try {
-      if (l.id) await api('/api/printer/locations/' + l.id, { method: 'PUT', body });
+      if (l.id) { const r = await api('/api/printer/locations/' + l.id, { method: 'PUT', body }); if (r.notice) toast(r.notice, true); }
       else await api('/api/printer/locations', { method: 'POST', body });
       d.close(); toast('Provozovna uložena.'); renderLocations(); refreshBanner();
     } catch (err) { fail(err); }
@@ -254,7 +254,8 @@ async function renderPrices() {
       $$('[data-col]', tr).forEach(i => { if (i.value.trim()) { const [color, sides] = i.dataset.col.split('_'); items.push({ paper_size, paper_weight: +w, color, sides, price: i.value.trim() }); } }); });
     const ringV = $('#ring').value.trim();
     try {
-      await api('/api/printer/prices', { method: 'PUT', body: { items, bindings: ringV ? [{ type: 'ring', price: ringV }] : [] } });
+      const r = await api('/api/printer/prices', { method: 'PUT', body: { items, bindings: ringV ? [{ type: 'ring', price: ringV }] : [] } });
+      if (r.notice) toast(r.notice, true);
       await api('/api/printer/profile', { method: 'PUT', body: { min_order: $('#min_order').value, standard_hours: $('#standard_hours').value,
         express_enabled: $('#express_enabled').checked, express_hours: $('#express_hours').value, express_surcharge_pct: $('#express_surcharge_pct').value } });
       toast('Ceník uložen.'); refreshBanner(); renderPrices();

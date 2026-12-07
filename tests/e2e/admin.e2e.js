@@ -11,6 +11,7 @@
  *   NO_UI=1    přeskočí Playwright (jen API testy)
  *   HEADFUL=1  spustí prohlížeč viditelně
  *
+ * Každý běh spotřebuje 2 tiskárny bez faktury za aktuální měsíc (demo DB má 8) – po ~3 bězích DB resetujte.
  * Skript vytváří vlastní data (objednávky, faktury, admin účet s unikátním e-mailem) a na konci vrací
  * globální nastavení (výchozí provize, pozastavené tiskárny, individuální provize) do původního stavu.
  * Každá kontrola popisuje SPRÁVNÉ chování; selhání = nalezená chyba. Exit code 1 při jakémkoli selhání.
@@ -116,7 +117,8 @@ async function main() {
   // restore baseline in case a previous run aborted
   if (defaultPct !== 5) await admin.put('/api/admin/settings', { commission_pct: 5 });
 
-  const hasInvoice = pid => invoices0.some(i => i.printer_id === pid && i.period === month && i.status !== 'cancelled');
+  // any invoice for the period (even a cancelled one) blocks a new one – see re-issue check in section 6
+  const hasInvoice = pid => invoices0.some(i => i.printer_id === pid && i.period === month);
   const loginOf = pid => { const u = users0.find(x => x.printer_id === pid && x.role === 'printer'); return u && u.email; };
   const candidates = [];
   for (const p of printers0.filter(p => p.status === 'active' && p.iban && p.locations_count > 0 && p.commission_pct == null).sort((a, b) => a.id - b.id)) {

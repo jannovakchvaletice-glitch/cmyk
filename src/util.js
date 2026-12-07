@@ -131,7 +131,7 @@ function haversineKm(lat1, lng1, lat2, lng2) {
 
 const round2 = x => Math.round((x + Number.EPSILON) * 100) / 100;
 const isEmail = s => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(s || ''));
-const isPhone = s => /^\+?[\d\s]{9,16}$/.test(String(s || '').trim());
+const isPhone = s => /^\+?\d{9,15}$/.test(String(s || '').replace(/[\s\-().\/]/g, ''));
 
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }

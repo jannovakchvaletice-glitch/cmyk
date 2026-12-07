@@ -31,10 +31,10 @@ function libreOfficeToPdf(src, outDir) {
   return p;
 }
 
-async function imageToPdf(src, dest) {
+async function imageToPdf(src, dest, ext) {
   const pdf = await PDFDocument.create();
-  const bytes = fs.readFileSync(src);
-  const ext = path.extname(src).toLowerCase();
+  // kopie bufferu – pdf-lib ignoruje byteOffset sdíleného poolu Node.js
+  const bytes = new Uint8Array(fs.readFileSync(src));
   const img = ext === '.png' ? await pdf.embedPng(bytes) : await pdf.embedJpg(bytes);
   // A4 na výšku/šířku podle orientace obrázku, okraj 10 mm
   const portrait = img.height >= img.width;
@@ -56,12 +56,13 @@ async function countPdfPages(file) {
 /** Vrací { pdfPath, pages } nebo vyhodí chybu s českou zprávou. */
 async function processUpload(storedPath, originalName, workDir) {
   const ext = path.extname(originalName).toLowerCase();
-  if (!ALLOWED_EXT.includes(ext)) throw new Error('Nepodporovaný typ souboru.');
+  if (!ALLOWED_EXT.includes(ext)) throw new Error('Nepodporovaný typ souboru. Povolené: PDF, DOC/DOCX, ODT, RTF, TXT, PPT/PPTX, XLS/XLSX, JPG, PNG.');
   let pdfPath;
   if (ext === '.pdf') {
     pdfPath = storedPath;
   } else if (IMAGE_EXT.includes(ext)) {
-    pdfPath = await imageToPdf(storedPath, storedPath + '.pdf');
+    try { pdfPath = await imageToPdf(storedPath, storedPath + '.pdf', ext); }
+    catch { throw new Error('Obrázek se nepodařilo převést do PDF (poškozený soubor nebo nepodporovaný formát).'); }
   } else {
     // LibreOffice odvozuje název výstupu ze zdroje, proto zdroj dočasně pojmenujeme s příponou
     const withExt = storedPath + ext;

@@ -6,7 +6,8 @@ const { HttpError } = require('./src/util');
 
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', true);
+// důvěřujeme jen reverzní proxy na stejném stroji (nginx); jinak by šlo IP v auditu podvrhnout
+app.set('trust proxy', process.env.TRUST_PROXY || 'loopback');
 app.use(express.json({ limit: '1mb' }));
 app.use(loadUser);
 app.use((_req, res, next) => {
@@ -21,7 +22,11 @@ app.use('/api', (req, _res, next) => {
     const ct = String(req.headers['content-type'] || '');
     if (!ct.startsWith('application/json') && !ct.startsWith('multipart/form-data')) return next(new HttpError(415, 'Nepodporovaný typ požadavku.'));
     const origin = req.headers.origin;
-    if (origin && new URL(origin).host !== req.headers.host) return next(new HttpError(403, 'Požadavek z cizího původu.'));
+    if (origin) {
+      let host = null;
+      try { host = new URL(origin).host; } catch { /* neplatná hlavička Origin */ }
+      if (host !== req.headers.host) return next(new HttpError(403, 'Požadavek z cizího původu.'));
+    }
   }
   next();
 });

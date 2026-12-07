@@ -61,7 +61,8 @@ class Client {
   get(u) { return this.req('GET', u); }
   post(u, b = {}) { return this.req('POST', u, b); }
   put(u, b = {}) { return this.req('PUT', u, b); }
-  del(u) { return this.req('DELETE', u); }
+  // pozn.: posíláme content-type JSON – CSRF middleware jinak DELETE odmítne (415); UI to nedělá, viz test „UI smazání“
+  del(u) { return this.req('DELETE', u, {}); }
   async login(email, password) { const r = await this.post('/api/auth/login', { email, password }); if (r.status !== 200) throw new Error('login ' + email + ': ' + JSON.stringify(r.data)); return this; }
 }
 
@@ -345,25 +346,35 @@ async function testLocations(page) {
   await page.fill('#dlg [data-day="1"]', '8:00 - 17:30');
   await page.fill('#dlg [data-day="6"]', '09:00-12:00');
 
-  // klik mimo ČR (odzoomovat a kliknout k levému okraji)
-  await page.click('#dlg .leaflet-control-zoom-out'); await page.waitForTimeout(350);
-  await page.click('#dlg .leaflet-control-zoom-out'); await page.waitForTimeout(350);
+  // klik do středu mapy (výchozí pohled 49.8, 15.5)
+  // Pozn.: po neúspěšném uložení je tělo dialogu odscrollované; první klik do mapy pak mapu fokusuje a dialog
+  // poskočí → marker se umístí jinam, než uživatel klikl. Proto mapu nejdřív zaostříme a posuneme do pohledu.
+  await page.$eval('#lmap', e => { e.focus(); e.scrollIntoView({ block: 'center' }); });
+  await page.waitForTimeout(200);
   const box = await page.$eval('#lmap', e => { const r = e.getBoundingClientRect(); return { w: r.width, h: r.height }; });
-  await page.click('#lmap', { position: { x: 15, y: box.h / 2 } });
+  await page.click('#lmap', { position: { x: box.w / 2, y: box.h / 2 } });
+  const inCoords = await page.textContent('#coords');
+  check('provozovna: klik do mapy nastaví souřadnice ≈ 49.8, 15.5', (() => { const [a, b] = inCoords.split(',').map(Number); return Math.abs(a - 49.8) < 0.3 && Math.abs(b - 15.5) < 0.3; })(), inCoords);
+  // klik mimo ČR (odzoomovat a kliknout k levému okraji)
+  await page.click('#dlg .leaflet-control-zoom-out'); await page.waitForTimeout(400);
+  await page.click('#dlg .leaflet-control-zoom-out'); await page.waitForTimeout(400);
+  await page.click('#lmap', { position: { x: 15, y: box.h / 2 + 60 } });
   const outCoords = await page.textContent('#coords');
-  check('provozovna: klik do mapy nastaví souřadnice', /\d+\.\d+, \d+\.\d+/.test(outCoords), outCoords);
   await clearToasts(page);
   await page.click('#lf button.primary');
   check('provozovna: poloha mimo ČR (klik do mapy) → chyba', /území ČR/.test(await lastToast(page, { err: true }) || ''), outCoords);
-  // zpět dovnitř: klik do středu (49.8, 15.5)
-  await page.click('#lmap', { position: { x: box.w / 2, y: box.h / 2 } });
-  const inCoords = await page.textContent('#coords');
-  const [la, ln] = inCoords.split(',').map(Number);
-  check('provozovna: klik do středu mapy ≈ 49.8, 15.5', Math.abs(la - 49.8) < 0.3 && Math.abs(ln - 15.5) < 0.3, inCoords);
+  // zpět dovnitř
+  await page.click('#dlg .leaflet-control-zoom-in'); await page.waitForTimeout(400);
+  await page.click('#dlg .leaflet-control-zoom-in'); await page.waitForTimeout(400);
+  await page.click('#lmap', { position: { x: box.w / 2 + 30, y: box.h / 2 + 30 } });
+  const finalCoords = await page.textContent('#coords');
+  const [la, ln] = finalCoords.split(',').map(Number);
+  check('provozovna: nová poloha v ČR', la > 48.5 && la < 51 && ln > 12.5 && ln < 18.8, finalCoords);
   await clearToasts(page);
   await page.click('#lf button.primary');
-  await page.waitForSelector('#dlg:not([open])', { timeout: 4000 }).catch(() => {});
-  check('provozovna: uložení OK', /uložena/.test(await lastToast(page) || ''));
+  await page.waitForSelector('#dlg:not([open])', { state: 'attached', timeout: 4000 }).catch(() => {});
+  const savedToast = await lastToast(page);
+  check('provozovna: uložení OK', /uložena/.test(savedToast || ''), savedToast);
   let list = (await c.get('/api/printer/locations')).data;
   const A = list.find(l => l.name === 'QA Pobočka A');
   check('provozovna: uložená poloha a otevírací doba (normalizace mezer)', A && A.lat === la && A.lng === ln && JSON.parse(A.hours_json)[1] === '8:00-17:30', JSON.stringify(A));
@@ -374,7 +385,7 @@ async function testLocations(page) {
   await page.waitForSelector('#dlg[open] #lf');
   await fillLocation(page, { name: 'QA Pobočka B', street: 'Masarykova 2', city: 'Brno' });
   await page.click('#lf button.primary');
-  await page.waitForSelector('#dlg:not([open])', { timeout: 4000 }).catch(() => {});
+  await page.waitForSelector('#dlg:not([open])', { state: 'attached', timeout: 4000 }).catch(() => {});
   await page.waitForTimeout(300);
   check('provozovna bez polohy: badge „chybí poloha“', /chybí poloha/.test(await page.textContent('#content')));
   list = (await c.get('/api/printer/locations')).data;
@@ -390,7 +401,7 @@ async function testLocations(page) {
   const box2 = await page.$eval('#lmap', e => { const r = e.getBoundingClientRect(); return { w: r.width, h: r.height }; });
   await page.click('#lmap', { position: { x: box2.w / 2 + 40, y: box2.h / 2 + 20 } });
   await page.click('#lf button.primary');
-  await page.waitForSelector('#dlg:not([open])', { timeout: 4000 }).catch(() => {});
+  await page.waitForSelector('#dlg:not([open])', { state: 'attached', timeout: 4000 }).catch(() => {});
   const B2 = (await c.get('/api/printer/locations')).data.find(l => l.id === B.id);
   check('úprava provozovny: název, otevírací doba a poloha uloženy', B2.name === 'QA Pobočka B (upraveno)' && JSON.parse(B2.hours_json)[5] === '10:00-14:00' && B2.lat != null, JSON.stringify(B2));
 
@@ -400,8 +411,13 @@ async function testLocations(page) {
   page._dialogAnswers.push(true);
   await clearToasts(page);
   await page.click(`[data-del="${tmp.data.id}"]`);
-  check('smazání provozovny bez objednávek → „Smazáno“', /Smazáno/.test(await lastToast(page) || ''));
-  check('smazaná provozovna zmizela z API', !(await c.get('/api/printer/locations')).data.some(l => l.id === tmp.data.id));
+  const delToast = await lastToast(page);
+  check('UI smazání provozovny bez objednávek → „Smazáno“', /Smazáno/.test(delToast || ''), delToast);
+  check('UI smazání: provozovna zmizela z API', !(await c.get('/api/printer/locations')).data.some(l => l.id === tmp.data.id));
+  const rawDel = await fetch(`${BASE}/api/printer/locations/${tmp.data.id}`, { method: 'DELETE', headers: { cookie: c.cookie } });
+  check('API DELETE bez těla (jak jej posílá frontend api()) nesmí skončit 415', rawDel.status !== 415, String(rawDel.status));
+  await c.del('/api/printer/locations/' + tmp.data.id); // úklid, pokud UI selhalo
+  check('API smazání provozovny bez objednávek → zmizí', !(await c.get('/api/printer/locations')).data.some(l => l.id === tmp.data.id));
 
   // validace přes API
   const base = { name: 'QA V', street: 'Y 1', city: 'Praha', lat: 50.08, lng: 14.42 };
@@ -571,7 +587,13 @@ async function testPublish(page) {
   page._dialogAnswers.push(true);
   await clearToasts(page);
   await page.click(`[data-del="${NEW.locA}"]`);
-  check('smazání provozovny s objednávkou → hláška „deaktivována“', /deaktivována/.test(await lastToast(page) || ''));
+  const deact = await lastToast(page);
+  check('UI smazání provozovny s objednávkou → hláška „deaktivována“', /deaktivována/.test(deact || ''), deact);
+  if (!/deaktivována/.test(deact || '')) { // UI selhalo – pokračovat přes API, ať jsou další kontroly nezávislé
+    const r = await c.del('/api/printer/locations/' + NEW.locA);
+    check('API smazání provozovny s objednávkou → deactivated:true', r.status === 200 && r.data.deactivated === true, JSON.stringify(r.data));
+    await tab(page, 'locations');
+  }
   await page.waitForTimeout(300);
   const la = (await c.get('/api/printer/locations')).data.find(l => l.id === NEW.locA);
   check('provozovna s objednávkou: active=0 a badge „neaktivní“', la && la.active === 0 && /neaktivní/.test(await page.textContent('#content')));
@@ -697,10 +719,14 @@ async function testOrderProcessing() {
   check('API: cancel na vyzvednuté → 409', (await A(o1.code, 'cancel', { reason: 'x' })).status === 409);
   check('API: accept na zrušené → 409', (await A(oCancel.code, 'accept')).status === 409);
   check('API: neznámá akce → 400', (await A(oInv.code, 'teleport')).status === 400);
-  check('API: akce __proto__ → 400', (await A(oInv.code, '__proto__')).status === 400);
+  for (const a of ['__proto__', 'constructor', 'toString']) { const r = await A(oInv.code, a); check(`API: akce „${a}“ → 400 (ne 500)`, r.status === 400, `${r.status} ${JSON.stringify(r.data)}`); }
   check('API: cancel bez důvodu → 400', (await A(oInv.code, 'cancel')).status === 400);
   check('API: cancel s důvodem jen z mezer → 400', (await A(oInv.code, 'cancel', { reason: '   ' })).status === 400);
   check('API: ready z paid (bez přijetí) → 409', (await A(oInv.code, 'ready')).status === 409);
+  const unpaidCard = await createOrder(T1.id, { method: 'card', pay: false });
+  const cp = await A(unpaidCard.code, 'confirm_payment');
+  if (cp.status === 200) warn('confirm_payment povoleno i pro nezaplacenou objednávku s platbou KARTOU (UI nabízí „Potvrdit přijetí platby (QR)“ bez ohledu na payment_method)', unpaidCard.code);
+  await A(unpaidCard.code, 'cancel', { reason: 'QA úklid' });
   check('API: kód objednávky malými písmeny funguje', (await api1.get('/api/printer/orders/' + oInv.code.toLowerCase())).status === 200);
   check('API: zákazník nemůže platit kartou znovu (409)', (await new Client().post(`/api/orders/${oInv.code}/pay-card`, { t: oInv.token, card_number: '4111111111111111' })).status === 409);
 
@@ -712,7 +738,8 @@ async function testOrderProcessing() {
   check('izolace: akce na cizí objednávce → 404', (await api2.post(`/api/printer/orders/${oInv.code}/action`, { action: 'accept' })).status === 404);
   check('izolace: zpráva do cizí objednávky → 404', (await api2.post(`/api/printer/orders/${oInv.code}/messages`, { body: 'x' })).status === 404);
   check('izolace: cizí objednávka není v seznamu', !(await api2.get('/api/printer/orders?scope=all')).data.some(o => o.code === oInv.code));
-  const otherFile = (await new Client().login(NEW.email, NEW.password).then(c => c.get('/api/printer/orders/' + NEW.order.code))).data.files[0].id;
+  const other2 = await createOrder((await api2.get('/api/printer/profile')).data.id);
+  const otherFile = (await api2.get('/api/printer/orders/' + other2.code)).data.files[0].id;
   check('izolace: soubor jiné objednávky přes vlastní kód → 404', (await api1.req('GET', `/api/printer/orders/${o1.code}/files/${otherFile}`, undefined, { raw: true })).status === 404);
   for (const u of ['/api/admin/dashboard', '/api/admin/orders', '/api/admin/printers', '/api/admin/outbox', '/api/admin/settings', '/api/admin/users']) {
     check(`izolace: tiskárna → ${u} = 403`, (await api1.get(u)).status === 403);

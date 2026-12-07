@@ -15,7 +15,7 @@ const STATUS_BADGE = { pending_payment: 'warn', paid: 'mag', accepted: 'cyan', d
 async function api(url, opts = {}) {
   const o = { method: opts.method || 'GET', headers: {}, credentials: 'same-origin' };
   if (opts.body instanceof FormData) o.body = opts.body;
-  else if (opts.body !== undefined) { o.headers['content-type'] = 'application/json'; o.body = JSON.stringify(opts.body); }
+  else if (opts.body !== undefined || o.method !== 'GET') { o.headers['content-type'] = 'application/json'; o.body = JSON.stringify(opts.body ?? {}); }
   const res = await fetch(url, o);
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('json') ? await res.json() : await res.text();
@@ -24,8 +24,9 @@ async function api(url, opts = {}) {
 }
 
 function toast(msg, isErr = false) {
-  let t = $('#toast');
-  if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
+  const host = $('dialog[open]') || document.body;
+  let t = $('#toast', host);
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; host.appendChild(t); }
   const d = document.createElement('div');
   if (isErr) d.className = 'err';
   d.textContent = msg;

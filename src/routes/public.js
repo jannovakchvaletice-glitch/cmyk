@@ -23,7 +23,7 @@ const upload = multer({
   fileFilter: (_req, file, cb) => {
     // multer předává název v latin1 – převedeme na UTF-8 kvůli diakritice
     file.originalname = Buffer.from(file.originalname, 'latin1').toString('utf8');
-    cb(null, ALLOWED_EXT.includes(path.extname(file.originalname).toLowerCase()));
+    cb(null, true); // nepodporované typy odmítne processUpload s českou chybou
   },
 });
 
@@ -91,7 +91,7 @@ router.get('/ares/:ico', async (req, res) => {
 
 // ---------- nahrávání souborů ----------
 router.post('/uploads', upload.array('files', 10), async (req, res) => {
-  if (!req.files || !req.files.length) throw new HttpError(400, 'Nebyl nahrán žádný podporovaný soubor (PDF, DOC/DOCX, ODT, TXT, PPT/PPTX, XLS/XLSX, JPG, PNG).');
+  if (!req.files || !req.files.length) throw new HttpError(400, 'Nebyl nahrán žádný soubor.');
   const out = [];
   for (const f of req.files) {
     const key = util.token(16);
@@ -123,6 +123,7 @@ function specFromKeys(body) {
   const files = keys.map(k => db.prepare(`SELECT * FROM files WHERE upload_key = ? AND status = 'ok' AND order_id IS NULL`).get(String(k))).filter(Boolean);
   if (!files.length) throw new HttpError(400, 'Nahrajte alespoň jeden dokument.');
   const spec = pricing.normalizeSpec({ ...body, filePages: files.map(f => f.pages) });
+  if (spec.copies > 500) throw new HttpError(400, 'Maximální počet kopií v jedné objednávce je 500.');
   return { spec, files };
 }
 
@@ -219,6 +220,7 @@ router.get('/orders/:code/qr.png', async (req, res) => {
 router.post('/orders/:code/pay-card', (req, res) => {
   const o = orderByToken(req);
   if (o.status !== 'pending_payment') throw new HttpError(409, 'Objednávka již není ve stavu čekání na platbu.');
+  if (db.prepare('SELECT status FROM printers WHERE id = ?').get(o.printer_id).status !== 'active') throw new HttpError(409, 'Tiskárna momentálně nepřijímá objednávky. Objednávku prosím zrušte a vyberte jinou tiskárnu.');
   const card = String(req.body.card_number || '').replace(/\s+/g, '');
   if (!/^\d{16}$/.test(card)) throw new HttpError(400, 'Zadejte 16místné číslo karty (v demu libovolné, např. 4111 1111 1111 1111).');
   if (card.startsWith('4000')) {

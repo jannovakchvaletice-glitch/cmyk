@@ -13,6 +13,20 @@ const { HttpError } = util;
 const router = express.Router();
 router.use(requireRole('admin'));
 const str = (v, max = 300) => { const s = String(v ?? '').trim(); return s ? s.slice(0, max) : null; };
+const finite = v => (v === '' || v === null || v === undefined || typeof v === 'boolean') ? NaN : Number(String(v).replace(',', '.'));
+const toBool = v => v === true || v === 1 || v === '1' || v === 'true';
+// LIKE s escapováním zástupných znaků
+const like = q => `%${String(q || '').trim().replace(/[\\%_]/g, m => '\\' + m)}%`;
+// povolené přechody stavu objednávky v konzoli provozovatele
+const ADMIN_TRANSITIONS = {
+  pending_payment: ['paid', 'cancelled'],
+  paid: ['accepted', 'cancelled'],
+  accepted: ['done', 'ready', 'cancelled', 'paid'],
+  done: ['ready', 'accepted'],
+  ready: ['picked_up', 'done'],
+  picked_up: ['ready'],
+  cancelled: [],
+};
 
 function diff(oldRow, upd) {
   const changed = {};
@@ -47,12 +61,12 @@ router.get('/dashboard', (_req, res) => {
 
 // ---------- objednávky ----------
 router.get('/orders', (req, res) => {
-  const q = `%${String(req.query.q || '').trim()}%`;
+  const q = like(req.query.q);
   const status = String(req.query.status || '');
   const rows = db.prepare(`SELECT o.*, COALESCE(p.brand, p.name) AS printer_name, l.name AS location_name
     FROM orders o JOIN printers p ON p.id = o.printer_id LEFT JOIN locations l ON l.id = o.location_id
-    WHERE (? = '' OR o.status = ?) AND (o.code LIKE ? OR o.contact_email LIKE ? OR o.contact_phone LIKE ? OR p.name LIKE ? OR COALESCE(p.brand,'') LIKE ?)
-    ORDER BY o.id DESC LIMIT 500`).all(status, status, q, q, q, q, q);
+    WHERE (? = '' OR o.status = ?) AND (o.code LIKE ? ESCAPE '\\' OR o.contact_email LIKE ? ESCAPE '\\' OR o.contact_phone LIKE ? ESCAPE '\\' OR COALESCE(o.contact_name,'') LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\' OR COALESCE(p.brand,'') LIKE ? ESCAPE '\\')
+    ORDER BY o.id DESC LIMIT 500`).all(status, status, q, q, q, q, q, q);
   res.json(rows.map(o => ({ ...o, status_label: orders.STATUS_LABELS[o.status] })));
 });
 
@@ -76,14 +90,20 @@ router.put('/orders/:code', (req, res) => {
     contact_name: b.contact_name !== undefined ? str(b.contact_name) : undefined,
     customer_note: b.customer_note !== undefined ? str(b.customer_note, 1000) : undefined,
   };
+  if (b.status !== undefined && b.status !== o.status) {
+    if (!orders.STATUS_LABELS[b.status]) throw new HttpError(400, 'Neznámý stav.');
+    if (!(ADMIN_TRANSITIONS[o.status] || []).includes(b.status)) throw new HttpError(409, `Přechod „${orders.STATUS_LABELS[o.status]}“ → „${orders.STATUS_LABELS[b.status]}“ není povolen.`);
+    if (b.status === 'cancelled' && o.invoice_id) throw new HttpError(409, 'Objednávka je již vyfakturována – nejprve stornujte fakturu.');
+    if (b.status === 'paid' && o.status === 'pending_payment' && !str(b.reason)) throw new HttpError(400, 'Uveďte důvod ručního označení platby (např. ověřeno na výpisu).');
+  }
   if (b.total !== undefined) {
-    const total = Number(b.total);
+    const total = finite(b.total);
     if (!(total >= 0)) throw new HttpError(400, 'Neplatná cena.');
     upd.total = util.round2(total);
     upd.commission_amount = util.round2(total * o.commission_pct / 100);
   }
   if (b.commission_pct !== undefined) {
-    const pct = Number(b.commission_pct);
+    const pct = finite(b.commission_pct);
     if (!(pct >= 0 && pct <= 100)) throw new HttpError(400, 'Neplatná provize.');
     upd.commission_pct = pct;
     upd.commission_amount = util.round2((upd.total ?? o.total) * pct / 100);
@@ -93,7 +113,6 @@ router.put('/orders/:code', (req, res) => {
   applyUpdate('orders', o.id, changed, `, updated_at = datetime('now')`);
   if (Object.keys(changed).length) audit(req, 'admin.order_update', 'order', o.code, changed);
   if (b.status && b.status !== o.status) {
-    if (!orders.STATUS_LABELS[b.status]) throw new HttpError(400, 'Neznámý stav.');
     orders.setStatus(req, orders.getOrder(o.id), b.status, { reason: str(b.reason) || 'Změněno administrátorem' });
   }
   res.json({ ok: true });
@@ -151,7 +170,7 @@ router.put('/printers/:id', (req, res) => {
   if (b.commission_pct !== undefined) {
     if (b.commission_pct === '' || b.commission_pct === null) upd.commission_pct = null;
     else {
-      const n = Number(b.commission_pct);
+      const n = finite(b.commission_pct);
       if (!(n >= 0 && n <= 100)) throw new HttpError(400, 'Provize musí být 0–100 %.');
       upd.commission_pct = n;
     }
@@ -162,6 +181,7 @@ router.put('/printers/:id', (req, res) => {
     if (bank && (!iban || !util.validIban(iban))) throw new HttpError(400, 'Neplatný bankovní účet.');
     upd.bank_account = bank; upd.iban = iban;
   }
+  if ('name' in upd && !upd.name) throw new HttpError(400, 'Obchodní firma nesmí být prázdná.');
   const changed = diff(p, upd);
   applyUpdate('printers', p.id, changed, `, updated_at = datetime('now')`);
   if (Object.keys(changed).length) audit(req, 'admin.printer_update', 'printer', p.id, changed);
@@ -181,10 +201,10 @@ router.post('/printers/:id/reset-password', (req, res) => {
 
 // ---------- zákazníci ----------
 router.get('/customers', (req, res) => {
-  const q = `%${String(req.query.q || '').trim()}%`;
+  const q = like(req.query.q);
   res.json(db.prepare(`SELECT c.*, COUNT(o.id) AS orders_count, COALESCE(SUM(CASE WHEN o.payment_status='paid' THEN o.total END),0) AS spent, MAX(o.created_at) AS last_order_at
     FROM customers c LEFT JOIN orders o ON o.customer_id = c.id
-    WHERE c.email LIKE ? OR COALESCE(c.phone,'') LIKE ? OR COALESCE(c.name,'') LIKE ?
+    WHERE c.email LIKE ? ESCAPE '\\' OR COALESCE(c.phone,'') LIKE ? ESCAPE '\\' OR COALESCE(c.name,'') LIKE ? ESCAPE '\\'
     GROUP BY c.id ORDER BY c.id DESC LIMIT 500`).all(q, q, q));
 });
 
@@ -225,8 +245,10 @@ router.post('/users', (req, res) => {
 router.put('/users/:id', (req, res) => {
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
   if (!u) throw new HttpError(404, 'Uživatel nenalezen.');
-  if (u.id === req.user.id && req.body.active === false) throw new HttpError(400, 'Nemůžete deaktivovat sám sebe.');
-  const changed = diff(u, { active: req.body.active !== undefined ? (req.body.active ? 1 : 0) : undefined, name: req.body.name !== undefined ? str(req.body.name) : undefined });
+  const active = req.body.active !== undefined ? (toBool(req.body.active) ? 1 : 0) : undefined;
+  if (active === 0 && u.id === req.user.id) throw new HttpError(400, 'Nemůžete deaktivovat sám sebe.');
+  if (active === 0 && u.role === 'admin' && db.prepare(`SELECT COUNT(*) c FROM users WHERE role = 'admin' AND active = 1 AND id <> ?`).get(u.id).c === 0) throw new HttpError(400, 'Nelze zablokovat posledního aktivního administrátora.');
+  const changed = diff(u, { active, name: req.body.name !== undefined ? str(req.body.name) : undefined });
   applyUpdate('users', u.id, changed);
   if (changed.active && !changed.active.to) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id);
   if (Object.keys(changed).length) audit(req, 'admin.user_update', 'user', u.id, changed);
@@ -239,20 +261,21 @@ router.get('/settings', (_req, res) => {
 });
 router.put('/settings', (req, res) => {
   const b = req.body || {};
-  const changed = {};
+  const next = {};
   if (b.commission_pct !== undefined) {
-    const n = Number(b.commission_pct);
-    if (!(n >= 0 && n <= 100)) throw new HttpError(400, 'Provize musí být v rozmezí 0–100 %.');
-    changed.commission_pct = { from: getSetting('commission_pct'), to: String(n) };
-    setSetting('commission_pct', n);
+    const n = finite(b.commission_pct);
+    if (!(n >= 0 && n <= 100)) throw new HttpError(400, 'Provize musí být číslo v rozmezí 0–100 %.');
+    next.commission_pct = String(n);
   }
   if (b.invoice_due_days !== undefined) {
-    const n = parseInt(b.invoice_due_days, 10);
-    if (!(n >= 1 && n <= 90)) throw new HttpError(400, 'Splatnost musí být 1–90 dní.');
-    changed.invoice_due_days = { from: getSetting('invoice_due_days'), to: String(n) };
-    setSetting('invoice_due_days', n);
+    const n = finite(b.invoice_due_days);
+    if (!(Number.isInteger(n) && n >= 1 && n <= 90)) throw new HttpError(400, 'Splatnost musí být celé číslo 1–90 dní.');
+    next.invoice_due_days = String(n);
   }
-  audit(req, 'admin.settings_update', 'settings', null, changed);
+  const changed = {};
+  for (const [k, v] of Object.entries(next)) if (getSetting(k) !== v) changed[k] = { from: getSetting(k), to: v };
+  tx(() => { for (const [k, c] of Object.entries(changed)) setSetting(k, c.to); });
+  if (Object.keys(changed).length) audit(req, 'admin.settings_update', 'settings', null, changed);
   res.json({ ok: true });
 });
 
@@ -262,9 +285,9 @@ router.get('/commissions', (req, res) => {
   const rows = db.prepare(`SELECT p.id AS printer_id, COALESCE(p.brand,p.name) AS printer_name, p.name AS legal_name, p.ico,
       COUNT(o.id) AS orders_count, COALESCE(SUM(o.total),0) AS base_amount, COALESCE(SUM(o.commission_amount),0) AS commission_amount,
       SUM(CASE WHEN o.invoice_id IS NULL THEN 1 ELSE 0 END) AS uninvoiced,
-      (SELECT i.id FROM invoices i WHERE i.printer_id = p.id AND i.period = ?) AS invoice_id,
-      (SELECT i.number FROM invoices i WHERE i.printer_id = p.id AND i.period = ?) AS invoice_number,
-      (SELECT i.status FROM invoices i WHERE i.printer_id = p.id AND i.period = ?) AS invoice_status
+      (SELECT i.id FROM invoices i WHERE i.printer_id = p.id AND i.period = ? AND i.status <> 'cancelled') AS invoice_id,
+      (SELECT i.number FROM invoices i WHERE i.printer_id = p.id AND i.period = ? AND i.status <> 'cancelled') AS invoice_number,
+      (SELECT i.status FROM invoices i WHERE i.printer_id = p.id AND i.period = ? AND i.status <> 'cancelled') AS invoice_status
     FROM orders o JOIN printers p ON p.id = o.printer_id
     WHERE o.payment_status = 'paid' AND substr(o.paid_at,1,7) = ?
     GROUP BY p.id ORDER BY commission_amount DESC`).all(period, period, period, period);
@@ -278,7 +301,7 @@ router.post('/invoices', (req, res) => {
   if (period >= new Date().toISOString().slice(0, 7) && !req.body.force) throw new HttpError(400, 'Období ještě neskončilo. Fakturovat lze až uplynulý měsíc (v demu lze vynutit).');
   const p = db.prepare('SELECT * FROM printers WHERE id = ?').get(printerId);
   if (!p) throw new HttpError(404, 'Tiskárna nenalezena.');
-  if (db.prepare('SELECT 1 FROM invoices WHERE printer_id = ? AND period = ?').get(printerId, period)) throw new HttpError(409, 'Faktura za toto období již existuje.');
+  if (db.prepare(`SELECT 1 FROM invoices WHERE printer_id = ? AND period = ? AND status <> 'cancelled'`).get(printerId, period)) throw new HttpError(409, 'Faktura za toto období již existuje.');
   const agg = db.prepare(`SELECT COUNT(*) c, COALESCE(SUM(total),0) base, COALESCE(SUM(commission_amount),0) comm FROM orders
     WHERE printer_id = ? AND payment_status = 'paid' AND invoice_id IS NULL AND substr(paid_at,1,7) = ?`).get(printerId, period);
   if (!agg.c) throw new HttpError(400, 'Za období nejsou žádné nevyfakturované objednávky.');
@@ -294,6 +317,7 @@ router.post('/invoices', (req, res) => {
   });
   sendMail({ to: p.email, printerId: p.id, subject: `Faktura č. ${inv.number} – provize CMYK.cz za ${period}`,
     body: `Dobrý den,\n\nzasíláme fakturu č. ${inv.number} za zprostředkování objednávek v období ${period}.\nPočet objednávek: ${inv.orders_count}\nObrat: ${inv.base_amount.toFixed(2)} Kč\nProvize k úhradě: ${inv.commission_amount.toFixed(2)} Kč\nSplatnost: ${inv.due_at}\n\nCMYK.cz` });
+  for (const o of db.prepare('SELECT code FROM orders WHERE invoice_id = ?').all(inv.id)) audit(req, 'order.invoiced', 'order', o.code, { invoice: inv.number });
   audit(req, 'invoice.issue', 'invoice', inv.number, { printer_id: printerId, period, amount: inv.commission_amount });
   res.json(inv);
 });
@@ -313,7 +337,8 @@ router.put('/invoices/:id', (req, res) => {
   const inv = db.prepare('SELECT * FROM invoices WHERE id = ?').get(req.params.id);
   if (!inv) throw new HttpError(404, 'Faktura nenalezena.');
   const status = req.body.status;
-  if (!['issued', 'paid', 'cancelled'].includes(status)) throw new HttpError(400, 'Neplatný stav faktury.');
+  if (!['paid', 'cancelled'].includes(status) || inv.status !== 'issued') throw new HttpError(409, 'Změnit lze jen vystavenou fakturu, a to na „uhrazeno“ nebo „stornováno“.');
+  if (status === 'cancelled') for (const o of db.prepare('SELECT code FROM orders WHERE invoice_id = ?').all(inv.id)) audit(req, 'order.invoice_released', 'order', o.code, { invoice: inv.number });
   tx(() => {
     db.prepare(`UPDATE invoices SET status = ?, paid_at = ? WHERE id = ?`).run(status, status === 'paid' ? new Date().toISOString() : null, inv.id);
     if (status === 'cancelled') db.prepare('UPDATE orders SET invoice_id = NULL WHERE invoice_id = ?').run(inv.id);
@@ -324,9 +349,9 @@ router.put('/invoices/:id', (req, res) => {
 
 // ---------- audit a e-maily ----------
 router.get('/audit', (req, res) => {
-  const q = `%${String(req.query.q || '').trim()}%`;
+  const q = like(req.query.q);
   const limit = Math.min(parseInt(req.query.limit, 10) || 300, 2000);
-  res.json(db.prepare(`SELECT * FROM audit_log WHERE action LIKE ? OR COALESCE(entity_id,'') LIKE ? OR COALESCE(actor_label,'') LIKE ? OR COALESCE(details,'') LIKE ?
+  res.json(db.prepare(`SELECT * FROM audit_log WHERE action LIKE ? ESCAPE '\\' OR COALESCE(entity_id,'') LIKE ? ESCAPE '\\' OR COALESCE(actor_label,'') LIKE ? ESCAPE '\\' OR COALESCE(details,'') LIKE ? ESCAPE '\\'
     ORDER BY id DESC LIMIT ?`).all(q, q, q, q, limit));
 });
 

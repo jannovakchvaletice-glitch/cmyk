@@ -9,13 +9,30 @@ const { HttpError } = util;
 
 const router = express.Router();
 
+// Omezení hádání hesel: max. 8 neúspěšných pokusů na IP + e-mail za 15 minut (v paměti procesu)
+const failed = new Map();
+const WINDOW = 15 * 60 * 1000, MAX_FAILS = 8;
+function tooMany(key) {
+  const now = Date.now();
+  const list = (failed.get(key) || []).filter(t => now - t < WINDOW);
+  failed.set(key, list);
+  return list.length >= MAX_FAILS;
+}
+
 router.post('/login', (req, res) => {
   const email = String(req.body.email || '').trim();
+  const key = `${req.ip}|${email.toLowerCase()}`;
+  if (tooMany(key)) {
+    audit(req, 'auth.login_blocked', 'user', null, { email }, { type: 'anonymous', label: email });
+    throw new HttpError(429, 'Příliš mnoho neúspěšných pokusů. Zkuste to znovu za 15 minut.');
+  }
   const u = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
   if (!u || !u.active || !util.verifyPassword(String(req.body.password || ''), u.password_hash)) {
+    failed.get(key).push(Date.now());
     audit(req, 'auth.login_failed', 'user', u ? u.id : null, { email }, { type: 'anonymous', label: email });
     throw new HttpError(401, 'Nesprávný e-mail nebo heslo.');
   }
+  failed.delete(key);
   db.prepare(`UPDATE users SET last_login_at = datetime('now') WHERE id = ?`).run(u.id);
   createSession(res, u.id);
   audit(req, 'auth.login', 'user', u.id, null, { type: u.role, id: u.id, label: u.email });

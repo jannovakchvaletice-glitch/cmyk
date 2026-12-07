@@ -15,7 +15,7 @@ function audit(req, action, entity, entityId, details, actor) {
     a.type, a.id ?? null, a.label ?? null, action, entity ?? null,
     entityId == null ? null : String(entityId),
     details == null ? null : JSON.stringify(details),
-    req ? (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || null) : null,
+    req ? (req.ip || req.socket?.remoteAddress || null) : null,
   );
 }
 

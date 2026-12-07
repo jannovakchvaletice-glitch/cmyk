@@ -50,7 +50,7 @@ async function orders() {
 async function orderDetail(code) {
   const o = await api('/api/admin/orders/' + code);
   const d = openDialog('Objednávka ' + o.code, `
-    <div class="row">${statusBadge(o.status, o.status_label)}<span class="muted small">platba: ${esc(o.payment_method)} / ${esc(o.payment_status)}</span><div class="spacer"></div>
+    <div class="row">${statusBadge(o.status, o.status_label)}<span class="muted small">platba: ${o.payment_method === 'card' ? 'kartou' : 'QR převodem'} · ${({ unpaid: 'nezaplaceno', paid: 'zaplaceno', refunded: 'k vrácení / vráceno' })[o.payment_status] || esc(o.payment_status)}</span><div class="spacer"></div>
       <a class="btn small" target="_blank" href="/objednavka.html?kod=${o.code}&t=${o.access_token}">Zákaznický pohled</a></div>
     <div class="grid two" style="margin-top:14px">
       <form id="of">
@@ -84,7 +84,10 @@ async function orderDetail(code) {
   $('#of', d).onsubmit = async e => {
     e.preventDefault();
     const body = { contact_email: $('#o_email', d).value, contact_phone: $('#o_phone', d).value, contact_name: $('#o_name', d).value, customer_note: $('#o_note', d).value };
-    if (!o.invoice_id) { body.total = $('#o_total', d).value; body.commission_pct = $('#o_pct', d).value; }
+    if (!o.invoice_id) {
+      if (Number($('#o_total', d).value) !== o.total || $('#o_total', d).value === '') body.total = $('#o_total', d).value;
+      if (Number($('#o_pct', d).value) !== o.commission_pct || $('#o_pct', d).value === '') body.commission_pct = $('#o_pct', d).value;
+    }
     if ($('#o_status', d).value !== o.status) {
       if (!confirm(`Změnit stav na „${META.status_labels[$('#o_status', d).value]}“? Zákazník/tiskárna mohou dostat e-mail.`)) return;
       body.status = $('#o_status', d).value; body.reason = $('#o_reason', d).value;
@@ -177,7 +180,7 @@ async function commissions(period) {
     ${r.period >= cur ? '<div class="alert warn small">Období ještě neskončilo – faktura by nezahrnula pozdější objednávky. V demu ji lze přesto vystavit.</div>' : ''}
     <div class="tbl-wrap"><table class="tbl"><tr><th>Tiskárna</th><th>IČO</th><th>Objednávek</th><th class="right">Obrat</th><th class="right">Provize</th><th>Faktura</th><th></th></tr>
       ${r.rows.map(x => `<tr><td>${esc(x.printer_name)}</td><td>${esc(x.ico || '–')}</td><td>${x.orders_count}</td><td class="right">${money(x.base_amount)}</td><td class="right"><strong>${money(x.commission_amount)}</strong></td>
-        <td>${x.invoice_number ? `${esc(x.invoice_number)} <span class="badge ${x.invoice_status === 'paid' ? 'ok' : 'warn'}">${esc(x.invoice_status)}</span>` : ''}</td>
+        <td>${x.invoice_number ? `${esc(x.invoice_number)} <span class="badge ${x.invoice_status === 'paid' ? 'ok' : 'warn'}">${x.invoice_status === 'paid' ? 'uhrazeno' : 'k úhradě'}</span>` : ''}</td>
         <td>${!x.invoice_id && x.uninvoiced ? `<button class="btn small primary" data-inv="${x.printer_id}">Vystavit fakturu</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Žádné zaplacené objednávky v období.</td></tr>'}
       <tr><th colspan="3">Celkem</th><th class="right">${money(r.rows.reduce((s, x) => s + x.base_amount, 0))}</th><th class="right">${money(r.rows.reduce((s, x) => s + x.commission_amount, 0))}</th><th colspan="2"></th></tr>
     </table></div>
@@ -216,13 +219,14 @@ async function users() {
   C().innerHTML = `<h2>Uživatelé</h2><div class="tbl-wrap"><table class="tbl"><tr><th>#</th><th>E-mail</th><th>Jméno</th><th>Role</th><th>Tiskárna</th><th>Poslední přihlášení</th><th>Stav</th><th></th></tr>
     ${rows.map(u => `<tr><td>${u.id}</td><td>${esc(u.email)}</td><td>${esc(u.name || '')}</td><td>${u.role === 'admin' ? '<span class="badge mag">admin</span>' : 'tiskárna'}</td><td>${esc(u.printer_name || '')}</td>
       <td class="small">${dt(u.last_login_at)}</td><td>${u.active ? '<span class="badge ok">aktivní</span>' : '<span class="badge err">blokován</span>'}</td>
-      <td><button class="btn small" data-toggle="${u.id}" data-active="${u.active}">${u.active ? 'Zablokovat' : 'Odblokovat'}</button></td></tr>`).join('')}</table></div>
+      <td>${u.id === ME.user.id ? '<span class="muted small">Vy</span>' : `<button class="btn small" data-toggle="${u.id}" data-active="${u.active}">${u.active ? 'Zablokovat' : 'Odblokovat'}</button>`}</td></tr>`).join('')}</table></div>
     <form class="card" id="uf" style="margin-top:18px"><h3>Nový administrátor</h3><div class="grid three">
       <div class="field"><label>E-mail</label><input id="u_email" type="email" required></div>
       <div class="field"><label>Jméno</label><input id="u_name"></div>
       <div class="field"><label>Heslo (min. 8 znaků)</label><input id="u_pw" type="password" required minlength="8" autocomplete="new-password"></div></div>
       <button class="btn primary">Vytvořit</button></form>`;
   $$('[data-toggle]').forEach(b => b.onclick = async () => {
+    if (b.dataset.active === '1' && !confirm('Zablokovat uživatele? Bude okamžitě odhlášen.')) return;
     try { await api('/api/admin/users/' + b.dataset.toggle, { method: 'PUT', body: { active: b.dataset.active !== '1' } }); users(); } catch (e) { fail(e); }
   });
   $('#uf').onsubmit = async e => {
@@ -271,5 +275,5 @@ async function outbox() {
   const me = await renderChrome();
   if (!me.user || me.user.role !== 'admin') { location.href = '/prihlaseni.html'; return; }
   META = await api('/api/meta');
-  showTab(tabs[location.hash.slice(1)] ? location.hash.slice(1) : 'dashboard');
+  showTab(Object.hasOwn(tabs, location.hash.slice(1)) ? location.hash.slice(1) : 'dashboard');
 })().catch(fail);

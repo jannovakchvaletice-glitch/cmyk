@@ -103,7 +103,10 @@ function addMessage(req, order, sender, body, actor) {
   db.prepare('INSERT INTO order_messages(order_id, sender, body) VALUES (?, ?, ?)').run(order.id, sender, body);
   audit(req, 'order.message', 'order', order.code, { sender, length: body.length }, actor);
   const { p, l } = printerAndLocation(order);
-  if (sender === 'printer' || sender === 'admin') {
+  if (sender === 'admin') {
+    sendMail({ to: order.contact_email, orderId: order.id, subject: `Zpráva k objednávce ${order.code}`,
+      body: `Podpora CMYK.cz Vám k objednávce ${order.code} píše:\n\n"${body}"\n\nOdpovědět můžete zde: ${orderLink(order)}` });
+  } else if (sender === 'printer') {
     sendMail({ to: order.contact_email, orderId: order.id, subject: `Dotaz k objednávce ${order.code}`,
       body: `Tiskárna ${p.brand || p.name} má k Vaší objednávce ${order.code} dotaz:\n\n"${body}"\n\nOdpovědět můžete zde: ${orderLink(order)}` });
   } else {

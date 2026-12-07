@@ -114,9 +114,10 @@ CREATE TABLE IF NOT EXISTS invoices (
   status TEXT NOT NULL DEFAULT 'issued', -- issued | paid | cancelled
   issued_at TEXT NOT NULL DEFAULT (datetime('now')),
   due_at TEXT,
-  paid_at TEXT,
-  UNIQUE (printer_id, period)
+  paid_at TEXT
 );
+-- stornovaná faktura nebrání vystavení nové za stejné období
+CREATE UNIQUE INDEX IF NOT EXISTS idx_invoice_period ON invoices(printer_id, period) WHERE status <> 'cancelled';
 
 CREATE TABLE IF NOT EXISTS orders (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

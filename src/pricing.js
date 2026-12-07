@@ -16,7 +16,7 @@ function normalizeSpec(input) {
   const spec = {
     filePages,
     pages: filePages.reduce((a, b) => a + b, 0),
-    copies: Math.min(Math.max(parseInt(input.copies, 10) || 1, 1), 500),
+    copies: Math.max(parseInt(input.copies, 10) || 1, 1),
     color: input.color === 'color' ? 'color' : 'bw',
     sides: input.sides === 'duplex' ? 'duplex' : 'simplex',
     paper_size: PAPER_SIZES.includes(input.paper_size) ? input.paper_size : 'A4',

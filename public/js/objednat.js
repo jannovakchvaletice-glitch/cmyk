@@ -6,23 +6,26 @@ function goto(n) {
   $$('section[data-step]').forEach(s => s.classList.toggle('hidden', s.dataset.step !== String(n)));
   $$('#wsteps span').forEach(s => { const k = +s.dataset.s; s.className = k === n ? 'active' : (k < n ? 'done' : ''); });
   window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (n === 2) updateSpecSummary();
   if (n === 3) { setTimeout(() => map && map.invalidateSize(), 50); loadOffers(); }
   if (n === 4) renderFinal();
 }
 $$('[data-back]').forEach(b => b.onclick = () => goto(+b.dataset.back));
 
 // ---------- krok 1 ----------
+const pagesWord = n => `${n} ${n === 1 ? 'strana' : (n >= 2 && n <= 4 ? 'strany' : 'stran')}`;
 const okFiles = () => state.files.filter(f => f.ok);
 function renderFiles() {
   $('#fileList').innerHTML = state.files.map((f, i) => `<div class="file-item">
     <span>${f.ok ? '📄' : '⚠️'}</span>
     <div class="name">${esc(f.name)}${f.ok ? '' : `<div class="small" style="color:var(--err)">${esc(f.error)}</div>`}</div>
-    ${f.ok ? `<span class="badge cyan">${f.pages} ${f.pages === 1 ? 'strana' : (f.pages < 5 ? 'strany' : 'stran')}</span>
+    ${f.ok ? `<span class="badge cyan">${pagesWord(f.pages)}</span>
       <a class="btn small" href="/api/uploads/${f.key}/pdf" target="_blank">Náhled PDF</a>` : ''}
     <button class="btn small danger" data-rm="${i}" title="Odebrat">✕</button></div>`).join('');
   $$('[data-rm]').forEach(b => b.onclick = () => { state.files.splice(+b.dataset.rm, 1); renderFiles(); });
   const pages = okFiles().reduce((s, f) => s + f.pages, 0);
-  $('#pageTotal').textContent = pages ? `Celkem ${pages} stran v ${okFiles().length} souborech.` : '';
+  const n = okFiles().length;
+  $('#pageTotal').textContent = pages ? `Celkem ${pagesWord(pages)} v ${n} ${n === 1 ? 'souboru' : 'souborech'}.` : '';
   $('#to2').disabled = !pages;
 }
 async function uploadFiles(list) {
@@ -51,17 +54,20 @@ function spec() {
   return {
     files: okFiles().map(f => f.key),
     color: v('color'), sides: v('sides'), paper_size: v('paper_size'), paper_weight: Number(v('paper_weight')),
-    binding: v('binding'), copies: Math.max(1, parseInt($('#copies').value, 10) || 1), express: $('#express').checked,
+    binding: v('binding'), copies: Math.min(500, Math.max(1, parseInt($('#copies').value, 10) || 1)), express: $('#express').checked,
   };
 }
 function specText(s) {
   const pages = okFiles().reduce((a, f) => a + f.pages, 0);
   const m = state.meta;
-  return `${pages} stran × ${s.copies} ${s.copies === 1 ? 'kopie' : 'kopií'} · ${s.paper_size} ${s.paper_weight} g/m² · ${m.colors[s.color]} · ${m.sides[s.sides]} · ${m.bindings[s.binding]}${s.express ? ' · EXPRES' : ''}`;
+  return `${pagesWord(pages)} × ${s.copies} ${s.copies === 1 ? 'kopie' : 'kopií'} · ${s.paper_size} ${s.paper_weight} g/m² · ${m.colors[s.color]} · ${m.sides[s.sides]} · ${m.bindings[s.binding]}${s.express ? ' · EXPRES' : ''}`;
 }
 function updateSpecSummary() { $('#specSummary').textContent = specText(spec()); }
 document.addEventListener('change', e => { if (e.target.closest('section[data-step="2"]')) updateSpecSummary(); });
-$('#copies').oninput = updateSpecSummary;
+$('#copies').oninput = () => {
+  if ((parseInt($('#copies').value, 10) || 0) > 500) { $('#copies').value = 500; toast('Maximální počet kopií je 500.', true); }
+  updateSpecSummary();
+};
 $('#to3').onclick = () => goto(3);
 
 // ---------- krok 3 ----------
@@ -147,7 +153,8 @@ $$('#sortTabs button').forEach(b => b.onclick = () => {
 $('#radius').onchange = () => { drawMap.fitted = false; renderOffers(); };
 $('#city').onchange = () => {
   const c = state.meta.cities.find(x => x.name === $('#city').value);
-  if (c) { state.lat = c.lat; state.lng = c.lng; drawMap.fitted = false; loadOffers(); }
+  if (c) { state.lat = c.lat; state.lng = c.lng; } else { state.lat = null; state.lng = null; }
+  drawMap.fitted = false; loadOffers();
 };
 $('#geo').onclick = () => {
   if (!navigator.geolocation) return toast('Prohlížeč nepodporuje zjištění polohy.', true);
