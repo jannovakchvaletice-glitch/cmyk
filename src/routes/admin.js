@@ -337,7 +337,8 @@ router.put('/invoices/:id', (req, res) => {
   const inv = db.prepare('SELECT * FROM invoices WHERE id = ?').get(req.params.id);
   if (!inv) throw new HttpError(404, 'Faktura nenalezena.');
   const status = req.body.status;
-  if (!['paid', 'cancelled'].includes(status) || inv.status !== 'issued') throw new HttpError(409, 'Změnit lze jen vystavenou fakturu, a to na „uhrazeno“ nebo „stornováno“.');
+  if (!['issued', 'paid', 'cancelled'].includes(status)) throw new HttpError(400, 'Neplatný stav faktury.');
+  if (status === 'issued' || inv.status !== 'issued') throw new HttpError(409, 'Změnit lze jen vystavenou fakturu, a to na „uhrazeno“ nebo „stornováno“.');
   if (status === 'cancelled') for (const o of db.prepare('SELECT code FROM orders WHERE invoice_id = ?').all(inv.id)) audit(req, 'order.invoice_released', 'order', o.code, { invoice: inv.number });
   tx(() => {
     db.prepare(`UPDATE invoices SET status = ?, paid_at = ? WHERE id = ?`).run(status, status === 'paid' ? new Date().toISOString() : null, inv.id);

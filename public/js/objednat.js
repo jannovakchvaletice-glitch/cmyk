@@ -30,14 +30,17 @@ function renderFiles() {
 }
 async function uploadFiles(list) {
   if (!list.length) return;
-  if (state.files.length + list.length > 10) return toast('Najednou lze nahrát nejvýše 10 souborů.', true);
+  if (okFiles().length + list.length > 10) return toast('Najednou lze nahrát nejvýše 10 souborů.', true);
   const fd = new FormData();
   for (const f of list) fd.append('files', f);
   $('#uploading').classList.remove('hidden');
   try {
     const res = await api('/api/uploads', { method: 'POST', body: fd });
-    state.files.push(...res);
+    // neúspěšné pokusy z dřívějška nahradíme aktuálním výsledkem
+    state.files = [...okFiles(), ...res];
     renderFiles();
+    const bad = res.filter(f => !f.ok);
+    for (const f of bad) toast(`${f.name}: ${f.error}`, true);
   } catch (e) { fail(e); } finally { $('#uploading').classList.add('hidden'); }
 }
 const drop = $('#drop'), input = $('#fileInput');

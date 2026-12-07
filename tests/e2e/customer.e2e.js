@@ -191,7 +191,7 @@ async function main() {
   await uploadVia(page, [FX.exe, FX.zip]);
   let t = await lastToast(page, { err: true });
   check('upload jen .exe/.zip → chybová hláška', !!t && /podporovaný/i.test(t), `toast: ${t}`);
-  check('upload jen .exe/.zip → nic v seznamu', await page.locator('.file-item').count() === 0);
+  check('upload jen .exe/.zip → žádný soubor k tisku (jen chybové položky)', await page.locator('.file-item .badge').count() === 0 && await page.locator('#to2').isDisabled());
   await clearToasts(page);
 
   // smíšený upload
@@ -218,7 +218,8 @@ async function main() {
   const expTotal = okItems.reduce((s, i) => s + +i.text.match(/(\d+)\s+str/)[1], 0);
   const okCount = okItems.length;
   const totalTxt = await page.textContent('#pageTotal');
-  check('součet stran', totalTxt.includes(`Celkem ${expTotal} stran`) && totalTxt.includes(`${okCount} souborech`), totalTxt);
+  const plural = n => n === 1 ? 'strana' : (n >= 2 && n <= 4 ? 'strany' : 'stran');
+  check('součet stran', totalTxt.includes(`Celkem ${expTotal} ${plural(expTotal)}`) && totalTxt.includes(`${okCount} ${okCount === 1 ? 'souboru' : 'souborech'}`), totalTxt);
 
   // náhled PDF
   const prevHref = byName('tri.pdf').preview;

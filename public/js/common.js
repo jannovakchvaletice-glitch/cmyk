@@ -24,9 +24,11 @@ async function api(url, opts = {}) {
 }
 
 function toast(msg, isErr = false) {
+  // jediný kontejner; při otevřeném modálním dialogu se přesune do něj (top layer), jinak zpět do body
   const host = $('dialog[open]') || document.body;
-  let t = $('#toast', host);
-  if (!t) { t = document.createElement('div'); t.id = 'toast'; host.appendChild(t); }
+  let t = document.getElementById('toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; }
+  if (t.parentNode !== host) host.appendChild(t);
   const d = document.createElement('div');
   if (isErr) d.className = 'err';
   d.textContent = msg;

@@ -7,7 +7,7 @@ const { HttpError } = require('./src/util');
 const app = express();
 app.disable('x-powered-by');
 // důvěřujeme jen reverzní proxy na stejném stroji (nginx); jinak by šlo IP v auditu podvrhnout
-app.set('trust proxy', process.env.TRUST_PROXY || 'loopback');
+app.set('trust proxy', process.env.TRUST_PROXY || false); // za reverzní proxy nastavit TRUST_PROXY=loopback
 app.use(express.json({ limit: '1mb' }));
 app.use(loadUser);
 app.use((_req, res, next) => {
@@ -20,7 +20,10 @@ app.use((_req, res, next) => {
 app.use('/api', (req, _res, next) => {
   if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) {
     const ct = String(req.headers['content-type'] || '');
-    if (!ct.startsWith('application/json') && !ct.startsWith('multipart/form-data')) return next(new HttpError(415, 'Nepodporovaný typ požadavku.'));
+    const hasBody = Number(req.headers['content-length'] || 0) > 0 || req.headers['transfer-encoding'];
+    const okType = ct.startsWith('application/json') || ct.startsWith('multipart/form-data');
+    // formulářové typy (urlencoded, text/plain) odmítáme vždy; bez těla je přípustný chybějící content-type (např. DELETE)
+    if ((ct && !okType) || (hasBody && !okType)) return next(new HttpError(415, 'Nepodporovaný typ požadavku.'));
     const origin = req.headers.origin;
     if (origin) {
       let host = null;

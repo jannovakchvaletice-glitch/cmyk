@@ -124,7 +124,7 @@ function validateLocation(b) {
       if (!m) throw new HttpError(400, `Otevírací doba „${v}“ nemá formát HH:MM-HH:MM.`);
       const open = +m[1] * 60 + +m[2], close = +m[3] * 60 + +m[4];
       if (+m[1] > 23 || +m[2] > 59 || +m[4] > 59 || close > 24 * 60 || close <= open)
-        throw new HttpError(400, `Otevírací doba „${v}“ není platná (hodiny 0–23, zavírací čas musí být po otevíracím, nejpozději 24:00).`);
+        throw new HttpError(400, `Otevírací doba „${v}“ má neplatný formát nebo čas (hodiny 0–23, zavírací čas musí být po otevíracím, nejpozději 24:00).`);
     }
     hours[d] = v.replace(/\s+/g, '');
   }
