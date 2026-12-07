@@ -210,6 +210,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 
 CREATE INDEX IF NOT EXISTS idx_orders_printer ON orders(printer_id, status);
+CREATE INDEX IF NOT EXISTS idx_orders_vs ON orders(variable_symbol);
 CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log(entity, entity_id);
 CREATE INDEX IF NOT EXISTS idx_locations_printer ON locations(printer_id);
 `);

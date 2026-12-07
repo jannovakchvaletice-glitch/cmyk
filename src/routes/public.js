@@ -264,7 +264,7 @@ router.post('/orders', (req, res) => {
     }
     if (ctx.referrer && ctx.referrer.id !== customerId) db.prepare('UPDATE customers SET referred_by = COALESCE(referred_by, ?) WHERE id = ?').run(ctx.referrer.id, customerId);
     const code = util.uniqueOrderCode();
-    const vs = String(Date.now()).slice(-10);
+    const vs = 'tmp-' + code; // nahrazeno níže jednoznačným VS odvozeným z ID objednávky
     const r = db.prepare(`INSERT INTO orders(code, access_token, customer_id, printer_id, location_id, status, pages, sheets, copies,
         paper_size, paper_weight, color, sides, binding, express, customer_note, contact_email, contact_phone, contact_name,
         price_print, price_binding, price_express, price_min_fill, total, commission_pct, commission_amount, payment_method, variable_symbol, due_at,
@@ -281,6 +281,7 @@ router.post('/orders', (req, res) => {
       pricing.couponStatus(printer.id, ctx, q) === 'applied' ? String(b.coupon).trim().toUpperCase() : null, q.credit_used, q.welcome_used, spec.thesis ? 1 : 0, spec.deadline,
       group ? group.id : null, b.sms ? 1 : 0, spec.bindPerFile ? 1 : 0);
     const id = Number(r.lastInsertRowid);
+    db.prepare('UPDATE orders SET variable_symbol = ? WHERE id = ?').run(orderVs(id), id);
     for (const f of files) {
       const it = spec.items.find(i => i.key === f.upload_key);
       db.prepare('UPDATE files SET order_id = ?, page_range = ?, pages_selected = ?, copies = ? WHERE id = ?')
@@ -296,6 +297,9 @@ router.post('/orders', (req, res) => {
   orders.notify(order, 'created');
   res.json({ code: order.code, token: order.access_token, total: order.total });
 });
+
+// VS objednávky: 10 číslic, prefix 1 (dobití konta tiskárny používá prefix 9), jednoznačný v celé platformě.
+function orderVs(id) { return '1' + String(id).padStart(9, '0'); }
 
 function orderByToken(req) {
   const o = db.prepare('SELECT * FROM orders WHERE code = ?').get(String(req.params.code || '').toUpperCase());

@@ -141,6 +141,7 @@ function seedHistory(ids) {
       VALUES (?, ?, ?, ?, ?, 'picked_up', ?, ?, 1, 'A4', 80, ?, 'simplex', ?, ?, '+420600111222', 'Demo Student', ?, 0, 0, ?, ?, 10, ?, ?, 'paid', ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(util.uniqueOrderCode(), util.token(16), c.id, pid, loc.id, x.pages, x.sheets, x.color, x.binding, c.email, x.total, x.total, x.total, comm, x.method,
         String(1000000000 + i), when.replace('T', ' ').slice(0, 19), when, when, when, when, x.color === 'bw' ? x.sheets : 0, x.color === 'color' ? x.sheets : 0);
+    db.prepare('UPDATE orders SET variable_symbol = ? WHERE id = ?').run('1' + String(Number(r.lastInsertRowid)).padStart(9, '0'), Number(r.lastInsertRowid));
     const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(r.lastInsertRowid));
     ledger.onPaid(o);
     db.prepare('UPDATE ledger SET ts = ? WHERE order_id = ?').run(when, o.id);
