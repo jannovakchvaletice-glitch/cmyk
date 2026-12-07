@@ -4,6 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Konzole provozovatele – CMYK.cz</title>
 <link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/admin.css">
 </head>
 <body data-nofooter="1">
 <main class="container" style="max-width:1320px">
@@ -11,13 +12,22 @@
     <nav class="admin-nav" id="nav">
       <button data-tab="dashboard" class="active">Přehled</button>
       <button data-tab="orders">Objednávky</button>
-      <button data-tab="printers">Tiskárny</button>
+      <button data-tab="disputes">Reklamace <span class="badge warn nb hidden" data-nb="disputes"></span></button>
+      <button data-tab="printers">Tiskárny <span class="badge nb hidden" data-nb="printers"></span></button>
       <button data-tab="customers">Zákazníci</button>
-      <button data-tab="commissions">Provize a fakturace</button>
+      <div class="nav-sep"></div>
+      <button data-tab="commissions">Provize a vyúčtování</button>
+      <button data-tab="ledger">Konta tiskáren</button>
+      <button data-tab="boosts">Propagace</button>
+      <button data-tab="promotions">Akce a kupóny</button>
+      <button data-tab="revenue">Přehledy</button>
+      <div class="nav-sep"></div>
+      <button data-tab="moderation">Moderace <span class="badge warn nb hidden" data-nb="moderation"></span></button>
+      <button data-tab="broadcast">Hromadné sdělení</button>
       <button data-tab="users">Uživatelé</button>
       <button data-tab="settings">Nastavení</button>
       <button data-tab="audit">Auditní log</button>
-      <button data-tab="outbox">Odeslané e-maily</button>
+      <button data-tab="outbox">Odeslané zprávy</button>
     </nav>
     <div id="content"></div>
   </div>

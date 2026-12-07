@@ -1,0 +1,137 @@
+/* Administrace tiskárny – doplňkové styly (nástěnka, statistiky, konto, štítek) */
+body.printer-admin main.container { max-width: 1440px; }
+body.printer-admin .admin-layout { grid-template-columns: 210px minmax(0, 1fr); }
+@media (max-width: 860px) { body.printer-admin .admin-layout { grid-template-columns: minmax(0, 1fr); } }
+.admin-nav .nav-sep { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; padding: 14px 12px 4px; }
+@media (max-width: 860px) { .admin-nav .nav-sep { display: none; } .admin-nav button { padding: 7px 10px; font-size: .9rem; } }
+.role-note { font-size: .8rem; color: var(--muted); padding: 10px 12px 0; }
+
+/* panel nástrojů nad objednávkami */
+.toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+.toolbar .search { display: flex; gap: 6px; flex: 1 1 280px; max-width: 460px; }
+.toolbar .search input { font-family: ui-monospace, Menlo, Consolas, monospace; text-transform: uppercase; letter-spacing: 1px; }
+.toolbar .search input::placeholder { text-transform: none; letter-spacing: 0; font-family: system-ui, sans-serif; }
+.toolbar .upd { font-size: .8rem; color: var(--muted); }
+.btn.on { background: #e3f5ea; border-color: #9fd6b5; color: var(--ok); }
+
+/* kanban */
+.kanban { display: grid; grid-template-columns: repeat(5, minmax(190px, 1fr)); gap: 12px; align-items: start; overflow-x: auto; padding-bottom: 6px; }
+@media (max-width: 1100px) { .kanban { grid-template-columns: repeat(5, 240px); } }
+@media (max-width: 600px) { .kanban { grid-template-columns: repeat(5, 82vw); scroll-snap-type: x mandatory; } .kb-col { scroll-snap-align: start; } }
+.kb-col { background: #eceff3; border-radius: 12px; padding: 8px; min-height: 140px; }
+.kb-col h3 { font-size: .9rem; margin: 2px 4px 8px; display: flex; align-items: center; gap: 6px; }
+.kb-col h3 .badge { margin-left: auto; }
+.kb-col .kb-hint { font-size: .75rem; color: var(--muted); margin: -4px 4px 8px; }
+.kb-col.st-pending_payment h3 { color: var(--warn); }
+.kb-col.st-paid { background: #fbe9f3; }
+.kb-col.st-paid h3 { color: #b0005f; }
+.kb-col.st-ready h3 { color: var(--ok); }
+.kb-empty { font-size: .82rem; color: var(--muted); text-align: center; padding: 16px 4px; }
+.kb-card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; margin-bottom: 8px; cursor: pointer; box-shadow: var(--shadow); border-left: 4px solid #d0d5dd; }
+.kb-card:hover { border-color: #b9c1cd; }
+.kb-card.sp-1 { border-left-color: var(--warn); }
+.kb-card.sp-2 { border-left-color: var(--err); }
+.kb-card.is-new { animation: kbflash 1.6s ease-in-out 3; }
+@keyframes kbflash { 50% { box-shadow: 0 0 0 3px var(--m); } }
+.kb-top { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.kb-code { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 800; font-size: 1.05rem; letter-spacing: 1px; margin-right: auto; }
+.kb-top .badge { font-size: .7rem; padding: 1px 7px; }
+.kb-sum { font-size: .8rem; color: #3b4556; margin: 5px 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.kb-meta { display: flex; justify-content: space-between; gap: 6px; font-size: .8rem; flex-wrap: wrap; }
+.kb-meta .late { color: var(--err); font-weight: 700; }
+.kb-total { font-weight: 800; white-space: nowrap; }
+.kb-who { font-size: .76rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-actions { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 7px; }
+.kb-actions .btn { padding: 4px 8px; font-size: .78rem; flex: 1 1 auto; }
+.kb-foot { margin-top: 10px; font-size: .85rem; color: var(--muted); }
+
+/* detail objednávky */
+.price-break { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.price-break td { padding: 3px 0; vertical-align: top; }
+.price-break td:last-child { text-align: right; white-space: nowrap; padding-left: 10px; }
+.price-break tr.sum td { border-top: 1px solid var(--line); padding-top: 6px; font-weight: 700; }
+.price-break tr.minus td:last-child { color: var(--ok); }
+.price-break .sub { color: var(--muted); font-size: .82rem; }
+.dlg-section { margin-top: 18px; }
+.dlg-section h3 { margin-bottom: 8px; }
+.file-table td, .file-table th { font-size: .86rem; }
+.btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+
+/* KPI a statistiky */
+.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.kpis .card { padding: 14px 16px; margin: 0; }
+.kpis .card + .card { margin-top: 0; }
+.kpis .v { font-size: 1.45rem; font-weight: 800; line-height: 1.2; }
+.kpis .l { color: var(--muted); font-size: .82rem; }
+.kpis .s { color: var(--muted); font-size: .76rem; margin-top: 2px; }
+.bar { height: 8px; background: var(--c); border-radius: 4px; min-width: 2px; }
+.bar-cell { width: 30%; min-width: 80px; vertical-align: middle !important; }
+table.heat { border-collapse: separate; border-spacing: 2px; font-size: .72rem; }
+table.heat th { font-weight: 600; color: var(--muted); padding: 0 2px; text-align: center; }
+table.heat td { width: 26px; height: 22px; text-align: center; border-radius: 4px; background: #f1f3f6; color: #1d2433; }
+table.heat td.zero { color: transparent; }
+table.heat td.hot { color: #fff; font-weight: 700; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: #fff; }
+.seg button { border: none; background: none; padding: 7px 14px; font: inherit; font-weight: 600; cursor: pointer; color: var(--muted); }
+.seg button.active { background: var(--k); color: #fff; }
+
+/* konto */
+.balance-big { font-size: 2.1rem; font-weight: 800; line-height: 1.1; }
+.balance-big.pos { color: var(--ok); }
+.balance-big.neg { color: var(--err); }
+.amt-pos { color: var(--ok); white-space: nowrap; }
+.amt-neg { color: var(--err); white-space: nowrap; }
+.scroll-box { max-height: 460px; overflow-y: auto; }
+.topup { display: grid; grid-template-columns: 1fr 200px; gap: 16px; align-items: start; }
+.topup img { width: 200px; height: 200px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+@media (max-width: 600px) { .topup { grid-template-columns: 1fr; } }
+ol.explain { margin: 0; padding-left: 20px; }
+ol.explain li { margin-bottom: 4px; }
+
+/* propagace */
+.offer-card h3 { display: flex; align-items: center; gap: 8px; }
+.offer-card .price-tag { font-size: 1.5rem; font-weight: 800; }
+
+/* hodnocení */
+.stars { color: #f5a400; letter-spacing: 1px; font-size: 1.05rem; white-space: nowrap; }
+.stars .off { color: #d0d5dd; }
+.reply { background: #f3f5f8; border-left: 3px solid var(--c); padding: 8px 12px; border-radius: 6px; margin-top: 8px; }
+
+/* formuláře */
+.check { display: flex; gap: 8px; align-items: flex-start; font-weight: 500; }
+.check input { margin-top: 4px; }
+.check small { display: block; color: var(--muted); font-weight: 400; }
+.weekdays { display: flex; gap: 6px; flex-wrap: wrap; }
+.weekdays label { display: inline-flex; gap: 4px; align-items: center; font-weight: 500; border: 1px solid #cfd4dc; border-radius: 8px; padding: 5px 9px; margin: 0; cursor: pointer; }
+.inline-input { display: flex; gap: 6px; align-items: center; }
+.inline-input input { max-width: 110px; }
+@media (max-width: 600px) {
+  .card { padding: 14px; }
+  .kv { grid-template-columns: 120px 1fr; }
+  .tbl-wrap table.tbl th, .tbl-wrap table.tbl td { padding: 6px 7px; }
+}
+
+/* tiskový štítek */
+body.label-page { background: #e9ecf1; }
+.label-tools { max-width: 110mm; margin: 16px auto 10px; display: flex; gap: 8px; align-items: center; }
+.label { width: 100mm; min-height: 140mm; margin: 0 auto 30px; background: #fff; color: #000; padding: 6mm; border: 1px dashed #98a2b3; font-size: 10pt; line-height: 1.35; }
+.label .l-head { display: flex; gap: 4mm; align-items: flex-start; border-bottom: 2px solid #000; padding-bottom: 3mm; }
+.label .l-code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 30pt; font-weight: 800; letter-spacing: 2px; line-height: 1; }
+.label .l-qr { width: 30mm; height: 30mm; margin-left: auto; flex: none; }
+.label .l-flag { display: inline-block; background: #000; color: #fff; font-weight: 800; padding: 1mm 2.5mm; margin: 2mm 2mm 0 0; font-size: 10pt; letter-spacing: .5px; }
+.label .l-flag.outline { background: #fff; color: #000; border: 1.5px solid #000; }
+.label .l-row { display: flex; justify-content: space-between; gap: 3mm; padding: 1.6mm 0; border-bottom: 1px solid #ccc; }
+.label .l-row b { font-size: 11pt; }
+.label .l-k { color: #444; flex: none; }
+.label .l-due { font-size: 15pt; font-weight: 800; }
+.label .l-sum { padding: 2mm 0; border-bottom: 1px solid #ccc; }
+.label table { width: 100%; border-collapse: collapse; font-size: 9pt; margin-top: 2mm; }
+.label table th, .label table td { text-align: left; padding: .8mm 1mm; border-bottom: .5px solid #bbb; vertical-align: top; }
+.label table td.n { text-align: right; white-space: nowrap; }
+.label .l-foot { margin-top: 3mm; font-size: 8pt; color: #444; display: flex; justify-content: space-between; }
+@media print {
+  @page { size: 100mm 150mm; margin: 0; }
+  body.label-page { background: #fff; }
+  .label-tools, .demo-ribbon, #toast { display: none !important; }
+  .label { border: none; margin: 0; width: 100mm; min-height: 0; }
+}

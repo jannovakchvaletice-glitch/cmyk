@@ -1,0 +1,83 @@
+/* Zákaznické stránky: účet, skupinová objednávka, katalog, profil tiskárny, úvod */
+
+/* oblíbené – hvězdička */
+.cmyk-fav { background: none; border: 1px solid transparent; border-radius: 8px; font-size: 1.45rem; line-height: 1; padding: 2px 6px; cursor: pointer; color: #98a2b3; }
+.cmyk-fav:hover { border-color: var(--line); color: #b78a00; }
+.cmyk-fav.on { color: #e0a800; }
+.cmyk-fav:focus-visible { outline: 2px solid var(--c); }
+.cmyk-rating { white-space: nowrap; }
+.cmyk-rating > span[aria-hidden] { color: #e0a800; }
+
+/* katalog */
+.pcard { position: relative; }
+.pcard h3 a { color: var(--text); text-decoration: none; }
+.pcard h3 a:hover { color: var(--m); }
+.pcard.highlighted { border-color: #f2d48b; background: #fffdf5; }
+.pcard.promoted { border-color: #e9b3d1; }
+.pcard .head { display: flex; gap: 8px; align-items: flex-start; }
+.pcard .head h3 { flex: 1; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.pcard .meta-line { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center; margin-top: 6px; font-size: .9rem; }
+.badge.promo-label { background: #16181d; color: #fff; letter-spacing: .02em; }
+.badge.verified { background: #e3f5ea; color: var(--ok); }
+.promo-list { list-style: none; padding: 0; margin: 8px 0; font-size: .88rem; }
+.promo-list li { padding: 3px 0 3px 22px; position: relative; }
+.promo-list li::before { content: '%'; position: absolute; left: 0; top: 4px; width: 16px; height: 16px; border-radius: 50%; background: var(--m); color: #fff; font-size: .68rem; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+.sort-note { font-size: .85rem; color: var(--muted); margin: 12px 0 0; }
+.cat-map { height: 600px; position: sticky; top: 80px; }
+@media (max-width: 760px) { .cat-map { height: 320px; position: static; } .cat-layout > div:last-child { order: -1; } }
+
+/* profil tiskárny */
+.review { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.review:last-child { border-bottom: none; }
+.review .stars { color: #e0a800; letter-spacing: 1px; }
+.review .reply { margin: 8px 0 0 14px; padding: 8px 12px; background: #f3f5f8; border-left: 3px solid var(--c); border-radius: 6px; font-size: .92rem; }
+.linkish { background: none; border: none; padding: 0; color: #0a6fb0; font: inherit; font-size: .85rem; cursor: pointer; text-decoration: underline; }
+.linkish:hover { color: var(--m); }
+.title-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.title-row h1 { margin: 0; overflow-wrap: anywhere; }
+.plain-list { margin: 6px 0; padding-left: 18px; }
+.plain-list li { margin: 2px 0; }
+
+/* účet */
+.acc-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+.acc-head h1 { margin: 0; }
+.credit-big { font-size: 2rem; font-weight: 800; letter-spacing: -.5px; }
+.copy-field { display: flex; gap: 8px; }
+.copy-field input { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .88rem; min-width: 0; }
+.amount-plus { color: var(--ok); font-weight: 700; white-space: nowrap; }
+.amount-minus { color: var(--err); font-weight: 700; white-space: nowrap; }
+.login-card { max-width: 520px; margin: 30px auto 0; }
+.fav-item { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.fav-item:last-child { border-bottom: none; }
+.fav-item a { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.check-row { display: flex; gap: 8px; align-items: flex-start; font-weight: 500; }
+.check-row input { margin-top: 4px; }
+
+/* tabulky, které se na úzkém displeji skládají do bloků */
+@media (max-width: 640px) {
+  table.stack, table.stack tbody, table.stack tr, table.stack td { display: block; width: 100%; }
+  table.stack thead, table.stack tr.head { display: none; }
+  table.stack tr { border-bottom: 1px solid var(--line); padding: 8px 0; }
+  table.stack td { border: none; padding: 3px 10px; }
+  table.stack td[data-l]::before { content: attr(data-l) ': '; color: var(--muted); font-size: .8rem; }
+  .tbl-wrap.stack-wrap { overflow-x: visible; }
+}
+
+/* skupinová objednávka */
+.group-links .field { margin-bottom: 18px; }
+.totals { display: flex; gap: 10px 24px; flex-wrap: wrap; padding: 12px 0; font-size: .95rem; }
+.totals strong { font-size: 1.15rem; }
+
+/* úvodní stránka – novinky */
+.features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.features .card { margin: 0; }
+.features .card h3 { display: flex; align-items: center; gap: 8px; }
+.features .card p { margin: 0 0 8px; }
+.features .ico { width: 30px; height: 30px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; font-size: 1rem; flex: none; color: #fff; font-weight: 800; }
+@media (max-width: 900px) { .features { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 600px) { .features { grid-template-columns: 1fr; } .hero h1 { font-size: 1.8rem; } }
+@media (max-width: 600px) { .steps { grid-template-columns: 1fr; } }
+
+/* podmínky */
+.terms h3 { margin-top: 22px; }
+.terms ul { padding-left: 20px; }
