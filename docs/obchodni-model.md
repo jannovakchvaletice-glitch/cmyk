@@ -1,5 +1,7 @@
 # CMYK.cz – přepočet obchodního modelu
 
+> **Aktualizace (verze 2):** provize zvýšena na **10 %**, doplněny předplacené propagace, slevy a akce, příplatky za expres a super expres, věrnostní kredit a odměny za doporučení a vypořádání provize započtením na kontě tiskárny. Přepočet je v oddílu 9; původní oddíly 1–8 popisují výchozí model s provizí 5 % a ponechávám je pro srovnání.
+
 > Interní podklad. Veškerá čísla níže jsou **modelové předpoklady**, nikoli zjištěná tržní data. Hodnoty označené „ověřit“ je nutné před rozhodnutím potvrdit (nabídky platebních bran, statistiky MŠMT, ceníky tiskáren).
 
 ## 1. Zadání
@@ -91,3 +93,49 @@ Následující body jsou pouze identifikací otázek; vyžadují samostatnou ana
 2. Měsíční fakturace provize je při těchto částkách administrativně neefektivní – doporučuji automatické strhávání provize platební bránou.
 3. Kombinace provize a malého servisního poplatku zákazníka zhruba zdvojnásobuje výnos na objednávku a snižuje bod zvratu na polovinu.
 4. Demo aplikace má sazbu provize nastavitelnou administrátorem globálně i individuálně pro každou tiskárnu; sazba se fixuje v okamžiku objednávky a měsíční fakturace je v konzoli připravena.
+
+
+## 9. Přepočet modelu verze 2 (provize 10 %, propagace, věrnostní program)
+
+### 9.1 Výnos z jedné objednávky
+
+Modelové předpoklady (k ověření v pilotu):
+- věrnostní kredit 2 % z hodnoty objednávky (náklad platformy),
+- 30 % objednávek pochází od nových zákazníků,
+- polovina nových zákazníků přichází přes doporučení (sleva 30 Kč pro nového zákazníka a odměna 30 Kč doporučujícímu),
+- průměrný zákazník udělá 6 objednávek ročně.
+
+Akviziční náklad doporučení (60 Kč) proto připadá na 15 % objednávek, tedy průměrně 9 Kč na objednávku.
+
+| Scénář | AOV | Provize 10 % | Věrnostní kredit 2 % | Doporučení (průměr) | **Čistý příspěvek** |
+|---|---:|---:|---:|---:|---:|
+| A – drobný tisk | 80 Kč | 8,00 Kč | −1,60 Kč | −9,00 Kč | **−2,60 Kč** |
+| B – typický | 150 Kč | 15,00 Kč | −3,00 Kč | −9,00 Kč | **3,00 Kč** |
+| C – větší | 300 Kč | 30,00 Kč | −6,00 Kč | −9,00 Kč | **15,00 Kč** |
+| D – závěrečná práce (pevná vazba, 3 výtisky) | 900 Kč | 90,00 Kč | −18,00 Kč | −9,00 Kč | **63,00 Kč** |
+
+**Závěr:** program doporučení s 30 + 30 Kč je při drobných zakázkách ztrátový. Doporučuji odměnu vyplácet až od minimální hodnoty první objednávky (např. 150 Kč), případně ji snížit. Všechny parametry jsou v konzoli nastavitelné. Bez programu doporučení vychází čistý příspěvek A/B/C na 6,40 / 12,00 / 24,00 Kč.
+
+Poplatek platební brány nese podle zadání tiskárna. Při ilustrativním sazebníku 1,2 % + 2 Kč činí u objednávky 150 Kč 3,80 Kč. Provize 10 % je tedy pro tiskárnu stále výrazně nákladnější položka než poplatek brány, a to je třeba vyvážit přínosem (noví zákazníci, předplacené objednávky, odpadající obsluha u pultu).
+
+### 9.2 Propagace
+
+Předplacené vyšší pozice nejsou závislé na počtu objednávek a stabilizují příjem. Modelový případ: 50 aktivních tiskáren, 20 % si kupuje TOP pozici (490 Kč / 30 dní) a 30 % zvýraznění (190 Kč).
+
+10 × 490 + 15 × 190 = **7 750 Kč měsíčně**.
+
+### 9.3 Bod zvratu (při čistém příspěvku 12 Kč na objednávku – scénář B bez programu doporučení)
+
+| Varianta fixních nákladů | Fixní náklady | Kryto propagací | Potřebný počet objednávek měsíčně |
+|---|---:|---:|---:|
+| Úsporná | 15 000 Kč | 7 750 Kč | **cca 600** |
+| Růstová (s týmem) | 105 000 Kč | 7 750 Kč | **cca 8 100** |
+
+Pro srovnání: při provizi 5 % bez propagace vycházel bod zvratu na 2 000 a 14 000 objednávek měsíčně (oddíl 3). Zvýšení provize a propagace snižují potřebný objem na **necelou třetinu** (úsporná varianta) a **zhruba 58 %** (růstová varianta).
+
+### 9.4 Rizika verze 2
+
+1. **Akceptace provize 10 % tiskárnami.** U malých copy center s nízkou marží může být provize vnímána jako vysoká. Doporučuji pro pilot zvýhodněnou sazbu (např. 6 % na 3 měsíce, nastavitelné pro každou tiskárnu) a měřit, zda tiskárny nepřevádějí zákazníky mimo platformu.
+2. **Placené řazení** musí být zákazníkům zřetelně označeno („Propagováno“) a kritéria řazení musí být popsána v podmínkách. Konkrétní ustanovení zákona č. 634/1992 Sb., o ochraně spotřebitele, a nařízení (EU) 2019/1150 (P2B) je třeba ověřit.
+3. **Slevy hrazené platformou** se platformě vracejí jen opakovanými objednávkami. Je nutné sledovat retenci (podíl vracejících se zákazníků je ve statistikách tiskárny i v přehledech provozovatele).
+4. **Sezónnost** zůstává. Propagace a B2B produkty (viz `produkty-a-zakaznici.md`) ji zmírňují, ale neodstraňují.

@@ -70,7 +70,8 @@ function addCredit(customerId, type, amount, orderId = null, note = null) {
   if (!amount) return;
   db.prepare('INSERT INTO customer_credit(customer_id, type, amount, order_id, note) VALUES (?, ?, ?, ?, ?)').run(customerId, type, amount, orderId, note);
 }
-const hasPaidOrders = customerId => !!db.prepare(`SELECT 1 FROM orders WHERE customer_id = ? AND payment_status IN ('paid','refunded') LIMIT 1`).get(customerId);
+// „již objednával“: jakákoli nezrušená nebo zaplacená objednávka (brání opakovanému čerpání slev pro první objednávku)
+const hasPaidOrders = customerId => !!db.prepare(`SELECT 1 FROM orders WHERE customer_id = ? AND (status <> 'cancelled' OR payment_status <> 'unpaid') LIMIT 1`).get(customerId);
 
 /** Po vydání objednávky: věrnostní kredit a odměna za doporučení (jen jednou na objednávku). */
 function onPickedUp(order) {

@@ -157,6 +157,18 @@ function bestPromo(printerId, ctx, amount) {
   return best;
 }
 
+/**
+ * Stav zadaného slevového kódu: 'applied' (použit), 'not_better' (platný, ale výhodnější je jiná akce –
+ * akce se nesčítají), 'invalid' (neexistuje, vypršel nebo nesplňuje podmínky).
+ */
+function couponStatus(printerId, ctx, q) {
+  const code = String(ctx.coupon || '').trim().toUpperCase();
+  if (!code) return null;
+  if ([q.printer_promo, q.platform_promo].some(p => p && p.code && p.code.toUpperCase() === code)) return 'applied';
+  const rows = db.prepare('SELECT * FROM promotions WHERE upper(code) = ? AND active = 1 AND (printer_id = ? OR printer_id IS NULL)').all(code, printerId);
+  return rows.some(pr => promoApplies(pr, ctx, pr.printer_id == null ? q.base : q.subtotal)) ? 'not_better' : 'invalid';
+}
+
 function queueLoad(printerId) {
   return db.prepare(`SELECT COALESCE(SUM(sheets),0) s FROM orders WHERE printer_id = ? AND status IN ('paid','accepted')`).get(printerId).s;
 }
@@ -290,6 +302,6 @@ function offers(spec, { lat, lng } = {}, now = new Date(), ctx = {}) {
 
 module.exports = {
   normalizeSpec, parseRange, quote, offers, commissionPctFor, commissionFor, sheetsPerCopy, sheetsBreakdown, bindingCount,
-  bestPromo, promoApplies, closuresFor, activeBoosts, ratingOf, queueLoad,
+  bestPromo, promoApplies, couponStatus, closuresFor, activeBoosts, ratingOf, queueLoad,
   PAPER_SIZES, PAPER_WEIGHTS, BINDINGS, COLORS, SIDES, SPEEDS, EXTRAS,
 };

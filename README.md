@@ -6,7 +6,7 @@ a do tiskárny přijde až pro hotový tisk.
 
 ## Spuštění
 
-Požadavky: Node.js ≥ 22.5 (vestavěné SQLite), LibreOffice (`soffice`) pro převod DOC/DOCX/PPT/XLS do PDF.
+Požadavky: Node.js ≥ 22.5 (vestavěné SQLite), LibreOffice (`soffice`) pro převod DOC/DOCX/PPT/XLS do PDF, poppler-utils (`pdftoppm`) pro rozpoznání barevných stran (bez něj se barevnost nerozpozná, aplikace funguje dál).
 
 ```bash
 npm install
@@ -14,7 +14,16 @@ npm run seed     # založí čistou databázi s demo daty
 npm start        # http://localhost:3000
 ```
 
-Demo účty: `admin@cmyk.cz` / `admin1234` (provozovatel), `tiskarna1@demo.cmyk.cz` … `tiskarna8@demo.cmyk.cz` / `demo1234`.
+Demo účty:
+- `admin@cmyk.cz` / `admin1234` – provozovatel,
+- `tiskarna1@demo.cmyk.cz` … `tiskarna8@demo.cmyk.cz` / `demo1234` – tiskárny (vlastník),
+- zákazník `student@demo-univerzita.cz` – přihlášení odkazem na `/ucet.html`; v demu se odkaz zobrazí přímo na stránce. Účet je ověřený jako studentský a má historii objednávek, hodnocení a věrnostní kredit.
+
+Slevové kódy v demu:
+- `VITEJ30` – hradí platforma, první objednávka od 150 Kč,
+- `BRNO50` – Demo Tiskárna Veveří, od 300 Kč.
+
+Demo Tisk Karlovo náměstí má zakoupenou TOP pozici v Praze a automatické přijímání objednávek.
 
 Platební karta (demo): `4111 1111 1111 1111` = úspěch, `4000 …` = zamítnuto. QR platba: tlačítko „DEMO: simulovat připsání platby“.
 E-maily se neodesílají – ukládají se v konzoli provozovatele (záložka *Odeslané e-maily*).
@@ -24,14 +33,23 @@ E-maily se neodesílají – ukládají se v konzoli provozovatele (záložka *O
 | Adresa | Kdo | Účel |
 |---|---|---|
 | `/` | všichni | úvod, mapa tiskáren |
-| `/objednat.html` | zákazník | nahrání souborů → parametry → nabídky → kontakt a platba |
-| `/objednavka.html?kod=…&t=…` | zákazník | stav objednávky, platba, zprávy s tiskárnou |
+| `/objednat.html` | zákazník | nahrání souborů (náhled, rozsah stran, barevné strany) → parametry (vazby, doplňky, expres/super expres, závěrečná práce s termínem) → nabídky (doporučené/propagované, hodnocení, akce) → kontakt, kupón, kredit, platba |
+| `/objednavka.html?kod=…&t=…` | zákazník | stav objednávky, platba, zprávy, opakování objednávky, hodnocení, reklamace, oznámení v prohlížeči |
+| `/ucet.html` | zákazník | účet bez hesla: historie, opakování, kredit a doporučení, oblíbené tiskárny, SMS |
+| `/skupina.html` | zákazníci | skupinová objednávka (spolužáci nahrají soubory, organizátor zaplatí) |
 | `/katalog.html`, `/tiskarna.html?id=` | všichni | katalog tiskáren dle města, profil |
 | `/registrace.html` | tiskárna | registrace přes IČO (ARES) |
-| `/tiskar/` | tiskárna | objednávky, profil, provozovny, ceník, vyúčtování provizí |
-| `/admin/` | provozovatel | přehled, objednávky, tiskárny, zákazníci, provize a faktury, uživatelé, nastavení, auditní log, e-maily |
+| `/tiskar/` | tiskárna | nástěnka zakázek, štítky, tiskový balík, párování plateb z výpisu, provoz (automatické přijímání, kapacita, dovolené), ceník se šablonami, akce a slevy, propagace, konto a vyúčtování, statistiky, hodnocení, uživatelé |
+| `/admin/` | provozovatel | přehled, objednávky, tiskárny (ověření), zákazníci (kredit), provize a vyúčtování, konta tiskáren, propagace, akce a kupóny, reklamace, moderace, hromadná sdělení, přehledy a exporty CSV, nastavení, plánovač, auditní log, e-maily a SMS |
 
-Podrobnosti: [docs/architektura.md](docs/architektura.md), obchodní model: [docs/obchodni-model.md](docs/obchodni-model.md).
+Dokumentace:
+- [architektura](docs/architektura.md),
+- [API](docs/api.md),
+- [obchodní model](docs/obchodni-model.md),
+- [dělení platby a vyúčtování provize](docs/vyuctovani-provize.md),
+- [další produkty a udržení zákazníka](docs/produkty-a-zakaznici.md),
+- [převod do PDF (Python a alternativy)](docs/prevod-pdf.md),
+- [návrh rozvoje a hostingu](docs/navrh-rozvoje.md).
 
 ## Testy
 
@@ -45,4 +63,12 @@ BASE_URL=http://localhost:3101 node tests/e2e/customer.e2e.js   # obdobně print
 
 ## Proměnné prostředí
 
-`PORT` (3000), `DATA_DIR` (./data), `BASE_URL` (odkazy v e-mailech), `COOKIE_SECURE=1` (za HTTPS), `TRUST_PROXY=loopback` (za reverzní proxy na stejném stroji), `SOFFICE_BIN`, `SEED_ON_START=0`.
+- `PORT` (3000),
+- `DATA_DIR` (./data),
+- `BASE_URL` (odkazy v e-mailech),
+- `COOKIE_SECURE=1` (za HTTPS),
+- `TRUST_PROXY=loopback` (za reverzní proxy na stejném stroji),
+- `SOFFICE_BIN`, `PDFTOPPM_BIN`, `COLOR_DETECT=0` (vypne rozpoznání barevných stran),
+- `SEED_ON_START=0`,
+- `SCHEDULER=0` (vypne plánovač),
+- `DEMO_LINKS=0` (přihlašovací odkaz zákazníka se nevrací v odpovědi; nastavit v ostrém provozu).

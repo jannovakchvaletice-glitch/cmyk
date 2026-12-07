@@ -214,9 +214,11 @@ router.post('/quote', (req, res) => {
   if (!printer) throw new HttpError(400, 'Tiskárna momentálně nepřijímá objednávky.');
   const q = pricing.quote(printer, spec, pricingCtx(req, b, { email: b.email }));
   if (!q) throw new HttpError(400, 'Tiskárna zvolenou kombinaci služeb nenabízí.');
-  const coupon = String(b.coupon || '').trim();
-  const couponOk = !coupon || [q.printer_promo, q.platform_promo].some(p => p && p.code && p.code.toUpperCase() === coupon.toUpperCase());
-  res.json({ ...q, coupon_valid: couponOk, credit_available: req.customer ? customers.creditBalance(req.customer.id) : 0 });
+  const ctx = pricingCtx(req, b, { email: b.email });
+  const cs = pricing.couponStatus(printer.id, ctx, q);
+  res.json({ ...q, coupon_valid: cs !== 'invalid', coupon_status: cs,
+    coupon_message: cs === 'not_better' ? 'Kód je platný, ale výhodnější je jiná akce, která se uplatnila (akce se nesčítají).' : cs === 'invalid' ? 'Slevový kód není platný pro tuto objednávku (neexistuje, vypršel nebo nesplňuje podmínky).' : null,
+    credit_available: req.customer ? customers.creditBalance(req.customer.id) : 0 });
 });
 
 // ---------- objednávky ----------
@@ -244,8 +246,8 @@ router.post('/orders', (req, res) => {
   const ctx = pricingCtx(req, b, { email });
   const q = pricing.quote(printer, spec, ctx);
   if (!q) throw new HttpError(400, 'Tiskárna zvolenou kombinaci služeb nenabízí.');
-  if (b.coupon && ![q.printer_promo, q.platform_promo].some(p => p && p.code && p.code.toUpperCase() === String(b.coupon).trim().toUpperCase()))
-    throw new HttpError(400, 'Slevový kód není platný pro tuto objednávku (neexistuje, vypršel, nebo nesplňuje podmínky).');
+  if (b.coupon && pricing.couponStatus(printer.id, ctx, q) === 'invalid')
+    throw new HttpError(400, 'Slevový kód není platný pro tuto objednávku (neexistuje, vypršel nebo nesplňuje podmínky).');
   const ready = util.snapToOpening(loc.hours_json, new Date(Date.now() + q.hours * 3600e3), pricing.closuresFor(printer.id, loc.id));
   if (spec.deadline && b.require_deadline && !(ready && ready.toISOString() <= spec.deadline)) throw new HttpError(409, 'Tiskárna termín odevzdání nestihne. Vyberte jinou tiskárnu nebo expres.');
 
@@ -276,7 +278,7 @@ router.post('/orders', (req, res) => {
       q.price_print, q.price_binding, q.price_express, q.price_min_fill, q.total, q.commission_pct, q.commission_amount,
       method, vs, ready ? ready.toISOString() : null,
       q.color_sheets, q.bw_sheets, q.price_extras, JSON.stringify(q.extras), q.subtotal, q.discount_printer, q.discount_platform, q.discount_note,
-      b.coupon ? String(b.coupon).trim().toUpperCase() : null, q.credit_used, q.welcome_used, spec.thesis ? 1 : 0, spec.deadline,
+      pricing.couponStatus(printer.id, ctx, q) === 'applied' ? String(b.coupon).trim().toUpperCase() : null, q.credit_used, q.welcome_used, spec.thesis ? 1 : 0, spec.deadline,
       group ? group.id : null, b.sms ? 1 : 0, spec.bindPerFile ? 1 : 0);
     const id = Number(r.lastInsertRowid);
     for (const f of files) {
