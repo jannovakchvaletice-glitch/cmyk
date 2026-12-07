@@ -403,7 +403,7 @@ router.post('/bank-import', (req, res) => {
     const cols = line.split(sep).map(c => c.replace(/^"|"$/g, '').trim());
     // VS: přednostně sloupec, který odpovídá objednávce této tiskárny (aby se datum 20261207 nezaměnilo za VS)
     const vsCands = cols.filter(c => /^\d{6,10}$/.test(c));
-    const vs = vsCands.find(c => db.prepare('SELECT 1 FROM orders WHERE printer_id = ? AND variable_symbol = ?').get(req.user.printer_id, c)) || vsCands[0];
+    const vs = vsCands.find(c => db.prepare('SELECT 1 FROM orders WHERE printer_id = ? AND variable_symbol = ?').get(req.user.printer_id, c)) || vsCands.find(c => c.length === 10) || vsCands.find(c => !/^(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(c)) || vsCands[0];
     const amountCol = cols.find(c => /^-?\d{1,7}([.,]\d{1,2})?$/.test(c.replace(/\s/g, '')) && c !== vs);
     if (!vs || !amountCol) { results.push({ line, result: 'skipped', note: 'Řádek neobsahuje VS nebo částku.' }); continue; }
     const amount = Number(amountCol.replace(/\s/g, '').replace(',', '.'));
@@ -497,7 +497,7 @@ router.delete('/promotions/:id', requireOwner, (req, res) => {
 });
 
 // ---------- propagace (předplacené vyšší pozice) ----------
-router.get('/boosts', (req, res) => {
+router.get('/boosts', requireOwner, (req, res) => {
   const id = req.user.printer_id;
   const now = new Date().toISOString();
   const cities = [...new Set(db.prepare('SELECT city FROM locations WHERE printer_id = ? AND active = 1').all(id).map(r => r.city))];

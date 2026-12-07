@@ -1235,12 +1235,14 @@ async function testUsers(page) {
     ['POST', `/api/printer/reviews/${NEW.review ? NEW.review.id : 0}/reply`, { reply: 'x' }],
     ['GET', '/api/printer/boosts'],
   ];
+  const balBefore = (await c.get('/api/printer/account')).data.balance;
+  const boostsBefore = (await c.get('/api/printer/boosts')).data.boosts.length;
   for (const [m, u, b] of forbidden) {
     const r = await s.req(m, u, b);
     check(`obsluha: ${m} ${u.replace(/\?.*/, '')} → 403`, r.status === 403, `${r.status} ${JSON.stringify(r.data).slice(0, 120)}`);
   }
-  const accAfter = (await c.get('/api/printer/account')).data.balance;
-  check('obsluha: nic z finančních akcí neproběhlo (zůstatek beze změny)', accAfter === (await c.get('/api/printer/profile')).data.balance);
+  check('obsluha: odmítnuté finanční akce nic nezměnily (zůstatek, propagace)', (await c.get('/api/printer/account')).data.balance === balBefore
+    && (await c.get('/api/printer/boosts')).data.boosts.length === boostsBefore);
   // obsluha smí zpracovávat zakázky
   check('obsluha: GET /orders?scope=board → 200', (await s.get('/api/printer/orders?scope=board')).status === 200);
   const pa = NEW.paidOrder;
@@ -1273,3 +1275,359 @@ async function testUsers(page) {
   check('zablokovaná obsluha: stávající přihlášení zneplatněno → 401', (await s.get('/api/printer/orders')).status === 401);
   check('zablokovaná obsluha: nové přihlášení odmítnuto', (await new Client().post('/api/auth/login', STAFF)).status !== 200);
 }
+
+// ---------------------------------------------------------------- zpracování objednávek (tiskarna3 – bez automatického přijímání)
+async function testOrderProcessing() {
+  const T = { email: 'tiskarna3@demo.cmyk.cz', password: 'demo1234' };
+  const api = await new Client().login(T.email, T.password);
+  const prof = (await api.get('/api/printer/profile')).data;
+  T.id = prof.id;
+  check('tiskarna3: bez automatického přijímání (předpoklad testu)', prof.auto_accept === 0);
+  const xss = '<img src=x onerror="window.__xss=1">';
+  const o1 = await createOrder(T.id, { note: 'Prosím sešít ' + xss, pages: 4, range: '2-3' });
+  const oBoard = await createOrder(T.id, { name: 'Jan ' + xss });
+  const oQr = await createOrder(T.id, { method: 'qr' });
+  const oCancel = await createOrder(T.id);
+  const oInv = await createOrder(T.id);
+  const oBank1 = await createOrder(T.id, { method: 'qr', pages: 20 });
+  const oBank2 = await createOrder(T.id, { method: 'qr', pages: 10 });
+  const oBank3 = await createOrder(T.id, { method: 'qr', pages: 6 });
+  const oCardPending = await createOrder(T.id, { method: 'card', pay: false });
+
+  const page = await newPage();
+  await loginUi(page, T.email, T.password);
+  check('tiskarna3: přihlášení → /tiskar/, výchozí záložka Nástěnka', page.url().includes('/tiskar/') && (await page.$eval('#nav button.active', b => b.dataset.tab).catch(() => '')) === 'board');
+  await page.waitForSelector('#board .kanban', { timeout: 5000 });
+  check('nástěnka: sloupce Čeká na platbu / Nové / Tiskne se / Hotovo / K vyzvednutí',
+    (await page.$$eval('#board .kb-col h3', hs => hs.map(h => h.firstChild.textContent.trim()))).join('|') === 'Čeká na platbu|Nové|Tiskne se|Hotovo|K vyzvednutí');
+  check('nástěnka: zaplacená objednávka ve sloupci „Nové“', (await boardColumnOf(page, o1.code)) === 'paid');
+  check('nástěnka: QR objednávka ve sloupci „Čeká na platbu“ s VS', (await boardColumnOf(page, oQr.code)) === 'pending_payment'
+    && /QR, VS \d{10}/.test(norm(await page.textContent(`#board .kb-card[data-code="${oQr.code}"]`))));
+  check('nástěnka: nedokončená platba kartou – bez tlačítka „Platba přišla“', (await boardColumnOf(page, oCardPending.code)) === 'pending_payment'
+    && !(await page.$(`#board .kb-card[data-code="${oCardPending.code}"] [data-qa]`)));
+  const badge = await page.textContent('#newCount');
+  check('nástěnka: badge nových (zaplacených) objednávek ≥ 4', Number(badge) >= 4, badge);
+  check('nástěnka: jméno zákazníka escapováno (bez XSS)', (await page.evaluate(() => window.__xss)) === undefined
+    && norm(await page.textContent(`#board .kb-card[data-code="${oBoard.code}"] .kb-who`)).includes('<img src=x'));
+  // rychlé akce na kartě
+  await clearToasts(page);
+  await boardQuick(page, oBoard.code, 'accept');
+  check('nástěnka: „Přijmout“ → sloupec Tiskne se', (await boardColumnOf(page, oBoard.code)) === 'accepted');
+  check('nástěnka: toast „Objednávka přijata.“', /Objednávka přijata/.test(await lastToast(page) || ''));
+  await boardQuick(page, oBoard.code, 'done');
+  check('nástěnka: „Vytištěno“ → sloupec Hotovo', (await boardColumnOf(page, oBoard.code)) === 'done');
+  await boardQuick(page, oBoard.code, 'ready');
+  check('nástěnka: „K vyzvednutí“ → sloupec K vyzvednutí', (await boardColumnOf(page, oBoard.code)) === 'ready');
+  await boardQuick(page, oBoard.code, 'picked_up');
+  check('nástěnka: „Vydáno“ → zmizí ze sloupců, uvedeno ve „Vydáno za posledních 24 hodin“', (await boardColumnOf(page, oBoard.code)) === null
+    && !!(await page.$(`#board .kb-foot [data-open="${oBoard.code}"]`)));
+  const cb = (await custGet(oBoard)).data;
+  check('nástěnka: zákazník vidí stav Vyzvednuto s časovými razítky', cb.status === 'picked_up' && cb.accepted_at && cb.done_at && cb.ready_at && cb.picked_up_at);
+  // filtr podle kódu
+  await page.fill('#codeQ', oQr.code.toLowerCase());
+  await page.waitForTimeout(200);
+  check('nástěnka: filtr podle kódu (malými písmeny) zobrazí jen danou objednávku', (await page.$$('#board .kb-card')).length === 1 && (await boardColumnOf(page, oQr.code)) === 'pending_payment');
+  await page.fill('#codeQ', '');
+  await page.waitForTimeout(200);
+  // hledání neexistujícího kódu
+  await page.fill('#codeQ', 'ZZZZZZ');
+  await clearToasts(page);
+  await page.press('#codeQ', 'Enter');
+  check('nástěnka: neexistující kód → hláška „nebyla nalezena“', /nebyla nalezena/.test(await lastToast(page, { err: true }) || ''));
+  await page.fill('#codeQ', '');
+  await page.waitForTimeout(200);
+
+  // detail z nástěnky (klik na kartu)
+  await page.click(`#board .kb-card[data-code="${o1.code}"] .kb-sum`);
+  await page.waitForSelector('#dlg[open] .dlg-body');
+  check('detail: poznámka zákazníka je escapována (bez XSS)', (await page.evaluate(() => window.__xss)) === undefined && (await page.textContent('#dlg')).includes('<img src=x'));
+  check('detail: stav Zaplaceno', /Zaplaceno/.test(await dlgStatus(page)));
+  const d1 = await text(page, '#dlg');
+  check('detail: zvolené strany „2-3 (2 strany z 4)“', /2-3 \(2 strany z 4\)/.test(d1), d1.slice(d1.indexOf('Soubor'), d1.indexOf('Soubor') + 200));
+  check('detail: platba kartou – brána strhla provizi', /Platba kartou/.test(d1) && /strhla/.test(d1));
+  // stažení souboru
+  const href = await page.$eval('#dlg a[href*="/files/"]', a => a.getAttribute('href'));
+  const fr = await page.request.get(BASE + href);
+  const fbody = await fr.body();
+  check('detail: stažení souboru → PDF', fr.status() === 200 && /pdf/.test(fr.headers()['content-type']) && fbody.slice(0, 4).toString() === '%PDF', `${fr.status()} ${fr.headers()['content-type']}`);
+  check('detail: Content-Disposition s kódem objednávky', (fr.headers()['content-disposition'] || '').includes(o1.code));
+  // tiskový balík
+  const pkHref = await page.$eval('#dlg a[href$="package.pdf"]', a => a.getAttribute('href')).catch(() => '');
+  const pk = await page.request.get(BASE + pkHref);
+  const pkBuf = await pk.body();
+  let pkPages = -1; try { pkPages = (await PDFDocument.load(pkBuf)).getPageCount(); } catch { /* */ }
+  check('tiskový balík: odkaz v detailu → PDF', /\/package\.pdf$/.test(pkHref) && pk.status() === 200 && /pdf/.test(pk.headers()['content-type']) && pkBuf.slice(0, 4).toString() === '%PDF', `${pkHref} ${pk.status()}`);
+  check('tiskový balík: obsahuje jen zvolené strany (2 ze 4)', pkPages === 2, String(pkPages));
+  check('tiskový balík: název souboru s kódem', (pk.headers()['content-disposition'] || '').includes(o1.code + '_tiskovy_balik.pdf'));
+  // štítek
+  const [popup] = await Promise.all([page.waitForEvent('popup', { timeout: 5000 }).catch(() => null), page.click('#labelBtn')]);
+  check('štítek: tlačítko otevře /tiskar/stitek.html?kod=…', !!popup && popup.url().includes('/tiskar/stitek.html?kod=' + o1.code), popup && popup.url());
+  if (popup) await popup.close().catch(() => {});
+  const lp = await page.context().newPage();
+  await lp.goto(`${BASE}/tiskar/stitek.html?kod=${o1.code}`);
+  await lp.waitForSelector('.l-code', { timeout: 5000 }).catch(() => {});
+  await lp.waitForFunction(() => { const i = document.querySelector('#qr'); return i && i.complete; }, null, { timeout: 5000 }).catch(() => {});
+  const lt = norm(await lp.textContent('#label').catch(() => ''));
+  check('štítek (UI): kód, ZAPLACENO, zákazník, telefon, strany 2-3', (await lp.textContent('.l-code').catch(() => '')) === o1.code && /ZAPLACENO/.test(lt) && lt.includes('QA Zákazník') && lt.includes('+420 777 123 456') && /2-3 \(2 str\.\)/.test(lt), lt.slice(0, 300));
+  check('štítek (UI): QR kód se načetl', await lp.$eval('#qr', i => i.naturalWidth > 0).catch(() => false));
+  check('štítek (UI): tlačítko Vytisknout aktivní', await lp.$eval('#printBtn', b => !b.disabled).catch(() => false));
+  await lp.goto(`${BASE}/tiskar/stitek.html?kod=${'<b>'}`);
+  await lp.waitForTimeout(300);
+  check('štítek (UI): neplatný kód → chyba', /neplatný kód/.test(norm(await lp.textContent('#label'))));
+  await lp.close();
+  const lab = await api.get(`/api/printer/orders/${o1.code}/label`);
+  check('API štítek: JSON s kódem, souhrnem, kontaktem, provozovnou a soubory', lab.status === 200 && lab.data.code === o1.code && lab.data.payment_status === 'paid' && lab.data.contact_name === 'QA Zákazník'
+    && !!lab.data.location && lab.data.files.length === 1 && lab.data.files[0].range === '2-3' && lab.data.files[0].pages === 2 && /str\./.test(lab.data.summary), JSON.stringify(lab.data).slice(0, 300));
+  check('API štítek: neobsahuje přístupový token', !JSON.stringify(lab.data).includes(o1.token));
+  const lq = await api.raw(`/api/printer/orders/${o1.code}/label-qr.png`);
+  check('API label-qr.png → PNG', lq.status === 200 && /image\/png/.test(lq.headers.get('content-type') || '') && isPng(lq.buf));
+
+  // dotaz na zákazníka
+  await clearToasts(page);
+  await page.click('#sendMsg');
+  check('zpráva: prázdná → chyba', /Napište text zprávy|prázdná/.test(await lastToast(page, { err: true }) || ''));
+  check('zpráva: chybová hláška je vidět nad modálním dialogem', (await toastVisibleOnTop(page)) === true, 'toast překryt <dialog>');
+  await page.fill('#msgBody', 'Mají se tisknout i prázdné strany?');
+  await page.click('#sendMsg');
+  await page.waitForFunction(() => document.querySelector('#msgs .msg.mine'), null, { timeout: 4000 }).catch(() => {});
+  check('zpráva: zobrazena v konverzaci', (await page.textContent('#msgs')).includes('prázdné strany'));
+  const cv = (await custGet(o1)).data;
+  check('zpráva: zákazník ji vidí', cv.messages.some(m => m.sender === 'printer' && m.body.includes('prázdné strany')));
+
+  await act(page, 'accept');
+  check('akce accept → Přijato – tiskne se', /Přijato/.test(await dlgStatus(page)));
+  check('accept: tlačítko Zrušit stále dostupné, akce done/ready', !!(await page.$('#dlg [data-act=done]')) && !!(await page.$('#dlg [data-act=ready]')) && !!(await page.$('#dlg [data-act=cancel]')));
+  await act(page, 'done');
+  check('akce done → Vytištěno', /Vytištěno/.test(await dlgStatus(page)));
+  check('done: zrušení už nelze', !(await page.$('#dlg [data-act=cancel]')));
+  await act(page, 'ready');
+  check('akce ready → Připraveno k vyzvednutí', /Připraveno/.test(await dlgStatus(page)));
+  await act(page, 'picked_up');
+  check('akce picked_up → Vyzvednuto', /Vyzvednuto/.test(await dlgStatus(page)));
+  check('picked_up: žádné další akce', !(await page.$('#dlg [data-act]')));
+  check('historie obsahuje změny stavu (≥ 5× „Změna stavu“)', ((await page.textContent('#dlg')).match(/Změna stavu/g) || []).length >= 5);
+  check('historie: stažení tiskového balíku zaznamenáno', /Stažen tiskový balík/.test(await page.textContent('#dlg')));
+  const c1 = (await custGet(o1)).data;
+  check('zákazník vidí stav picked_up s časovými razítky', c1.status === 'picked_up' && c1.accepted_at && c1.done_at && c1.ready_at && c1.picked_up_at);
+  await closeDlg(page);
+
+  // odpověď zákazníka → nepřečtené
+  await new Client().post(`/api/orders/${o1.code}/messages`, { t: o1.token, body: 'Ano, tisknout vše.' });
+  await tab(page, 'orders');
+  await page.click('[data-scope="history"]');
+  await page.waitForSelector(`tr[data-code="${o1.code}"]`);
+  const unread = await page.$eval(`tr[data-code="${o1.code}"]`, tr => (tr.querySelector('.badge.mag') || {}).textContent || '');
+  check('odpověď zákazníka → badge ✉ 1 v seznamu', /✉\s*1/.test(unread), unread);
+  await page.click(`tr[data-code="${o1.code}"]`);
+  await page.waitForSelector('#dlg[open]');
+  check('detail: odpověď zákazníka zobrazena', (await page.textContent('#msgs')).includes('Ano, tisknout vše.'));
+  await closeDlg(page);
+  await page.click('#reload'); await page.waitForTimeout(300);
+  check('po otevření detailu badge nepřečtených zmizí', !(await page.$eval(`tr[data-code="${o1.code}"]`, tr => !!tr.querySelector('.badge.mag'))));
+
+  // záložky rozsahu
+  await page.click('[data-scope="active"]'); await page.waitForTimeout(250);
+  check('záložka Aktivní: neobsahuje vyřízenou ani nezaplacenou', !(await orderRow(page, o1.code)) && !(await orderRow(page, oQr.code)) && !!(await orderRow(page, oCancel.code)));
+  await page.click('[data-scope="pending"]'); await page.waitForTimeout(250);
+  check('záložka Čeká na platbu: QR objednávka', !!(await orderRow(page, oQr.code)) && !(await orderRow(page, oCancel.code)));
+  await page.click('[data-scope="all"]'); await page.waitForTimeout(250);
+  check('záložka Vše: obsahuje vše', !!(await orderRow(page, oQr.code)) && !!(await orderRow(page, o1.code)) && !!(await orderRow(page, oCancel.code)));
+
+  // potvrzení QR platby
+  await openOrderUi(page, oQr.code, 'pending');
+  check('QR: upozornění „není zaplacena“ s VS', /není zaplacena.*VS/s.test(await page.textContent('#dlg')));
+  await act(page, 'confirm_payment', false);
+  check('QR: zrušené potvrzení → beze změny', /Čeká na platbu/.test(await dlgStatus(page)));
+  await act(page, 'confirm_payment', true);
+  check('QR: confirm_payment → Zaplaceno', /Zaplaceno/.test(await dlgStatus(page)));
+  const cq = (await custGet(oQr)).data;
+  check('QR: payment_status=paid, paid_at', cq.payment_status === 'paid' && !!cq.paid_at);
+  check('QR potvrzené tiskárnou: v historii „Platba potvrzena tiskárnou“', /Platba potvrzena tiskárnou/.test(await page.textContent('#dlg')));
+  await closeDlg(page);
+  await openOrderUi(page, oCardPending.code, 'pending');
+  check('nezaplacená karta: detail nenabízí ruční potvrzení platby', !(await page.$('#dlg [data-act=confirm_payment]')));
+  await closeDlg(page);
+
+  // zrušení s důvodem
+  await openOrderUi(page, oCancel.code, 'active');
+  await act(page, 'cancel', ''); // prázdný důvod → nic
+  check('zrušení: prázdný důvod → beze změny', /Zaplaceno/.test(await dlgStatus(page)));
+  await act(page, 'cancel', 'Tiskárna je mimo provoz');
+  check('zrušení s důvodem → Zrušeno', /Zrušeno/.test(await dlgStatus(page)));
+  const cc = (await custGet(oCancel)).data;
+  check('zrušení: zákazník vidí důvod a refundaci', cc.status === 'cancelled' && cc.cancel_reason === 'Tiskárna je mimo provoz' && cc.payment_status === 'refunded');
+  await closeDlg(page);
+
+  // párování plateb z výpisu (UI)
+  const ord = async o => (await api.get('/api/printer/orders/' + o.code)).data;
+  const b1 = await ord(oBank1), b2 = await ord(oBank2), b3 = await ord(oBank3), paidCard = await ord(oInv);
+  await tab(page, 'bank');
+  await page.waitForSelector('#bankForm');
+  check('platby z banky (UI): tabulka čekajících obsahuje VS QR objednávky', (await text(page)).includes(b1.variable_symbol) && /karta \(nedokončeno\)/.test(await text(page)));
+  const csv = [
+    `2026-12-07;${cz(b1.total)};${b1.variable_symbol};Platba za tisk`,
+    `20261207;${cz(b2.total - 1)};${b2.variable_symbol};Nedoplatek`,
+    `2026-12-07;100,00;1999999999;Neznámá platba`,
+    `2026-12-07;${cz(paidCard.total)};${paidCard.variable_symbol};Duplicitní`,
+    'Datum;Popis',
+  ].join('\n');
+  await page.fill('#csv', csv);
+  await clearToasts(page);
+  await page.click('#bankForm button.primary');
+  await page.waitForSelector('#bankRes table', { timeout: 5000 }).catch(() => {});
+  const br = await text(page, '#bankRes');
+  check('platby z banky (UI): souhrn „spárováno 1 platba, nedoplatky: 1, nenalezeno: 1, přeskočeno: 1“', /spárováno 1 platba/.test(br) && /nedoplatky: 1/.test(br) && /nenalezeno: 1/.test(br) && /přeskočeno: 1/.test(br), br.slice(0, 200));
+  check('platby z banky (UI): výsledky Spárováno / Nedoplatek / Nenalezena / Již vyřízeno', ['Spárováno – zaplaceno', 'Nedoplatek', 'Nenalezena objednávka', 'Již vyřízeno dříve'].every(s => br.includes(s)));
+  check('platby z banky (UI): toast „Spárováno: 1 platba.“', /Spárováno: 1 platba/.test(await lastToast(page) || ''));
+  check('platby z banky: spárovaná objednávka zaplacena, nedoplatek zůstává nezaplacen', (await ord(oBank1)).status === 'paid' && (await ord(oBank2)).status === 'pending_payment');
+  check('platby z banky (UI): spárovaná objednávka zmizí z čekajících', !(await page.$(`#content tr[data-code="${oBank1.code}"]`)) && !!(await page.$(`#content tr[data-code="${oBank2.code}"]`)));
+  // API – česká desetinná čárka, datum 20261207 před VS
+  const imp = await api.post('/api/printer/bank-import', { csv: [
+    `20261207;${cz(b3.total)};${b3.variable_symbol};Platba`,
+    `20261207;${cz(b2.total - 0.5)};${b2.variable_symbol};Nedoplatek`,
+    `20261207;100,00;1888888888;Cizí platba`,
+    `20261207;${cz(b1.total)};${b1.variable_symbol};Znovu`,
+  ].join('\r\n') });
+  const R = imp.data.results || [];
+  check('API výpis: středník + desetinná čárka „x,yz“ + datum 20261207 před VS → spárováno', imp.status === 200 && R[0] && R[0].result === 'paid' && R[0].vs === b3.variable_symbol && R[0].amount === b3.total && R[0].code === oBank3.code && imp.data.paid === 1, JSON.stringify(R[0]));
+  check('API výpis: nedoplatek o 0,50 Kč → underpaid s poznámkou', R[1] && R[1].result === 'underpaid' && R[1].amount === round2(b2.total - 0.5) && /nižší než cena/.test(R[1].note || ''), JSON.stringify(R[1]));
+  check('API výpis: neznámý VS → unmatched', R[2] && R[2].result === 'unmatched', JSON.stringify(R[2]));
+  check('API výpis: u nespárované platby se datum 20261207 nezamění za VS (VS = 1888888888)', R[2] && R[2].vs === '1888888888', JSON.stringify(R[2]));
+  check('API výpis: opakovaný import již zaplacené → already', R[3] && R[3].result === 'already' && R[3].code === oBank1.code, JSON.stringify(R[3]));
+  check('API výpis: spárovaná objednávka zaplacena', (await ord(oBank3)).status === 'paid' && (await ord(oBank3)).payment_status === 'paid');
+  const hist3 = (await ord(oBank3)).history || [];
+  check('API výpis: v historii „payment.qr_matched“ s VS a změna stavu „(import výpisu)“', hist3.some(h => h.action === 'payment.qr_matched' && (h.details || '').includes(b3.variable_symbol))
+    && hist3.some(h => h.action === 'order.status' && /import výpisu/.test(h.actor_label || '') && /"to":"paid"/.test(h.details || '')), JSON.stringify(hist3.map(h => [h.action, h.actor_label])));
+  check('API výpis: prázdný výpis → 400', (await api.post('/api/printer/bank-import', { csv: '  ' })).status === 400);
+  const t2api = await new Client().login('tiskarna2@demo.cmyk.cz', 'demo1234');
+  const foreignImp = await t2api.post('/api/printer/bank-import', { csv: `2026-12-07;${cz(b2.total)};${b2.variable_symbol};X` });
+  check('izolace: cizí tiskárna nespáruje platbu k mé objednávce (unmatched)', foreignImp.data.results && foreignImp.data.results[0].result === 'unmatched' && (await ord(oBank2)).status === 'pending_payment', JSON.stringify(foreignImp.data));
+
+  // automatické přijímání u tiskarna1 (seed)
+  const t1 = await new Client().login('tiskarna1@demo.cmyk.cz', 'demo1234');
+  const t1p = (await t1.get('/api/printer/profile')).data;
+  check('tiskarna1: automatické přijímání zapnuto (seed)', t1p.auto_accept === 1);
+  const oAuto = await createOrder(t1p.id, {});
+  check('tiskarna1: zaplacená objednávka automaticky přijata (Přijato – tiskne se)', (await custGet(oAuto)).data.status === 'accepted');
+  const oAutoQr = await createOrder(t1p.id, { method: 'qr', transfer: true });
+  check('tiskarna1: i QR platba (bankovní notifikace) se automaticky přijme', (await custGet(oAutoQr)).data.status === 'accepted');
+  const oAutoPending = await createOrder(t1p.id, { method: 'qr' });
+  check('tiskarna1: nezaplacená objednávka se nepřijímá', (await custGet(oAutoPending)).data.status === 'pending_payment');
+  await t1.post(`/api/printer/orders/${oAutoPending.code}/action`, { action: 'cancel', reason: 'QA úklid' });
+
+  // neplatné přechody přes API
+  const A = (code, action, extra = {}) => api.post(`/api/printer/orders/${code}/action`, { action, ...extra });
+  check('API: picked_up z paid → 409', (await A(oInv.code, 'picked_up')).status === 409);
+  check('API: done z paid → 409', (await A(oInv.code, 'done')).status === 409);
+  check('API: confirm_payment z paid (karta) → 409', (await A(oInv.code, 'confirm_payment')).status === 409);
+  check('API: accept na vyzvednuté → 409', (await A(o1.code, 'accept')).status === 409);
+  check('API: cancel na vyzvednuté → 409', (await A(o1.code, 'cancel', { reason: 'x' })).status === 409);
+  check('API: accept na zrušené → 409', (await A(oCancel.code, 'accept')).status === 409);
+  check('API: neznámá akce → 400', (await A(oInv.code, 'teleport')).status === 400);
+  for (const a of ['__proto__', 'constructor', 'toString']) { const r = await A(oInv.code, a); check(`API: akce „${a}“ → 400 (ne 500)`, r.status === 400, `${r.status} ${JSON.stringify(r.data)}`); }
+  check('API: cancel bez důvodu → 400', (await A(oInv.code, 'cancel')).status === 400);
+  check('API: cancel s důvodem jen z mezer → 400', (await A(oInv.code, 'cancel', { reason: '   ' })).status === 400);
+  check('API: ready z paid (bez přijetí) → 409', (await A(oInv.code, 'ready')).status === 409);
+  const cp = await A(oCardPending.code, 'confirm_payment');
+  check('API: confirm_payment u nezaplacené platby KARTOU → 409', cp.status === 409, JSON.stringify(cp.data));
+  await A(oCardPending.code, 'cancel', { reason: 'QA úklid' });
+  check('API: kód objednávky malými písmeny funguje', (await api.get('/api/printer/orders/' + oInv.code.toLowerCase())).status === 200);
+  check('API: zákazník nemůže platit kartou znovu (409)', (await new Client().post(`/api/orders/${oInv.code}/pay-card`, { t: oInv.token, card_number: '4111111111111111' })).status === 409);
+  check('API: detail objednávky pro tiskárnu neobsahuje access_token', !('access_token' in (await api.get('/api/printer/orders/' + oInv.code)).data));
+  check('API: seznam objednávek neobsahuje access_token', (await api.get('/api/printer/orders?scope=all')).data.every(o => o.access_token === undefined));
+  const boardApi = (await api.get('/api/printer/orders?scope=board')).data;
+  check('API scope=board: čekající, aktivní a vydané za 24 h; ne zrušené', boardApi.some(o => o.code === oBank2.code) && boardApi.some(o => o.code === oBoard.code) && !boardApi.some(o => o.code === oCancel.code));
+
+  // izolace tiskáren
+  const api2 = t2api;
+  const fileId = (await api.get('/api/printer/orders/' + o1.code)).data.files[0].id;
+  check('izolace: cizí objednávka → 404', (await api2.get('/api/printer/orders/' + o1.code)).status === 404);
+  check('izolace: cizí soubor → 404', (await api2.raw(`/api/printer/orders/${o1.code}/files/${fileId}`)).status === 404);
+  check('izolace: cizí štítek → 404', (await api2.get(`/api/printer/orders/${o1.code}/label`)).status === 404);
+  check('izolace: QR cizího štítku → 404', (await api2.raw(`/api/printer/orders/${o1.code}/label-qr.png`)).status === 404);
+  check('izolace: cizí tiskový balík → 404', (await api2.raw(`/api/printer/orders/${o1.code}/package.pdf`)).status === 404);
+  check('izolace: akce na cizí objednávce → 404', (await api2.post(`/api/printer/orders/${oInv.code}/action`, { action: 'accept' })).status === 404);
+  check('izolace: zpráva do cizí objednávky → 404', (await api2.post(`/api/printer/orders/${oInv.code}/messages`, { body: 'x' })).status === 404);
+  check('izolace: cizí objednávka není v seznamu (scope=all ani board)', !(await api2.get('/api/printer/orders?scope=all')).data.some(o => o.code === oInv.code)
+    && !(await api2.get('/api/printer/orders?scope=board')).data.some(o => o.code === oInv.code));
+  const t2id = (await api2.get('/api/printer/profile')).data.id;
+  const other2 = await createOrder(t2id);
+  const otherFile = (await api2.get('/api/printer/orders/' + other2.code)).data.files[0].id;
+  check('izolace: soubor jiné objednávky přes vlastní kód → 404', (await api.raw(`/api/printer/orders/${o1.code}/files/${otherFile}`)).status === 404);
+  for (const u of ['/api/admin/dashboard', '/api/admin/orders', '/api/admin/printers', '/api/admin/outbox', '/api/admin/settings', '/api/admin/users', '/api/admin/ledger', '/api/admin/invoices']) {
+    check(`izolace: tiskárna → ${u} = 403`, (await api.get(u)).status === 403);
+  }
+  check('izolace: tiskárna → PUT /api/admin/printers/1 = 403', (await api.put('/api/admin/printers/1', { status: 'active' })).status === 403);
+  check('izolace: tiskárna → POST /api/admin/ledger = 403', (await api.post('/api/admin/ledger', { printer_id: T.id, type: 'topup', amount: 1000, note: 'x' })).status === 403);
+  check('anonym: /api/printer/profile = 401', (await new Client().get('/api/printer/profile')).status === 401);
+  check('anonym: /api/printer/account = 401', (await new Client().get('/api/printer/account')).status === 401);
+  check('anonym: /api/printer/orders/:code/label = 401', (await new Client().get(`/api/printer/orders/${o1.code}/label`)).status === 401);
+  const cust = new Client(); const cl = await cust.post('/api/customer/login', { email: `zakaznik.${RUN}@example.com` });
+  if (cl.data && cl.data.demo_link) {
+    const tok = new URL(cl.data.demo_link, BASE).searchParams.get('token') || String(cl.data.demo_link).split('token=')[1];
+    await cust.post('/api/customer/verify', { token: tok });
+    check('zákazník (přihlášený) → /api/printer/orders = 401/403', [401, 403].includes((await cust.get('/api/printer/orders')).status));
+  }
+  check('anonym: /tiskar/ přesměruje na přihlášení', await (async () => { const p = await newPage(); await p.goto(BASE + '/tiskar/'); await p.waitForURL(/prihlaseni/, { timeout: 5000 }).catch(() => {}); const ok = /prihlaseni/.test(p.url()); await p.context().close(); return ok; })());
+  check('anonym: štítek /tiskar/stitek.html → „Nejste přihlášeni“', await (async () => { const p = await newPage(); await p.goto(`${BASE}/tiskar/stitek.html?kod=${o1.code}`); await p.waitForTimeout(600); const ok = /Nejste přihlášeni/.test(await p.textContent('#label')); await p.context().close(); return ok; })());
+  // CSRF
+  const csrf = await fetch(BASE + '/api/printer/orders/' + oInv.code + '/action', { method: 'POST', headers: { cookie: api.cookie, 'content-type': 'text/plain' }, body: 'action=accept' });
+  check('CSRF: text/plain POST → 415', csrf.status === 415);
+  const csrfForm = await fetch(BASE + '/api/printer/bank-import', { method: 'POST', headers: { cookie: api.cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: 'csv=x' });
+  check('CSRF: formulářový POST (urlencoded) → 415', csrfForm.status === 415);
+  const evil = { cookie: api.cookie, 'content-type': 'application/json', origin: 'https://evil.example' };
+  const csrf2 = await fetch(BASE + '/api/printer/orders/' + oInv.code + '/action', { method: 'POST', headers: evil, body: '{"action":"accept"}' });
+  check('CSRF: cizí Origin → 403', csrf2.status === 403);
+  const csrf3 = await fetch(BASE + '/api/printer/profile', { method: 'PUT', headers: evil, body: '{"phone":"+420 600 000 001"}' });
+  check('CSRF: cizí Origin na PUT /profile → 403', csrf3.status === 403);
+  const csrf4 = await fetch(BASE + '/api/printer/account/topup-simulate', { method: 'POST', headers: evil, body: '{"amount":1000}' });
+  check('CSRF: cizí Origin na topup-simulate → 403', csrf4.status === 403);
+  check('CSRF: po odmítnutých požadavcích je objednávka stále Zaplaceno', (await custGet(oInv)).data.status === 'paid');
+
+  // statistiky
+  const sd = (await api.get('/api/printer/stats/detail?days=30')).data;
+  check('statistiky: by_day, heat 7×24, totals, mix, customers, rating', Array.isArray(sd.by_day) && sd.heat.length === 7 && sd.heat.every(r => r.length === 24) && sd.totals && sd.totals.orders >= 4
+    && Array.isArray(sd.mix) && sd.customers && 'avg_hours_to_ready' in sd && sd.rating, JSON.stringify(sd.totals));
+  check('statistiky: days ořezáno na 7–365', (await api.get('/api/printer/stats/detail?days=5000')).data.days === 365 && (await api.get('/api/printer/stats/detail?days=1')).data.days === 7);
+  await tab(page, 'stats');
+  await page.waitForSelector('.kpis', { timeout: 5000 }).catch(() => {});
+  check('statistiky (UI): KPI, tabulka podle dnů a heatmapa', !!(await page.$('.kpis')) && !!(await page.$('table.heat')) && /Podle dnů/.test(await text(page)));
+
+  // úklid: dokončit oInv, aby nezůstávala v aktivních
+  await A(oInv.code, 'cancel', { reason: 'QA úklid' });
+  await page.context().close();
+}
+
+// ================================================================ main
+(async () => {
+  console.log(`CMYK printer E2E – ${BASE} (run ${RUN})`);
+  const ping = await fetch(BASE + '/api/meta').catch(e => ({ ok: false, e }));
+  if (!ping.ok) { console.error('Server neodpovídá na ' + BASE); process.exit(2); }
+  browser = await chromium.launch({ headless: process.env.HEADLESS !== '0' });
+  let regPage, ownerPage;
+  await section('1. Registrace', async () => { regPage = await testRegistration(); });
+  await section('2. Profil, super expres a heslo', async () => testProfile(regPage));
+  await section('3. Provozovny', async () => testLocations(regPage));
+  await section('4. Ceník, šablony, vazby a doplňkové služby', async () => testPrices(regPage));
+  await section('5. Zveřejnění a nabídky', async () => testPublish(regPage));
+  await section('6. Provoz – automatické přijímání, kapacita, pozastavení, uzavření', async () => {
+    ownerPage = await newPage();
+    await loginUi(ownerPage, NEW.email, NEW.password);
+    await testProvoz(ownerPage);
+  });
+  await section('7. Konto tiskárny – provize, stržení bránou, QR dluh, storno', async () => testLedger(ownerPage));
+  await section('8. Měsíční vyúčtování pod prahem', async () => testStatements(ownerPage));
+  await section('9. Propagace, limit dluhu a předplacení kreditu', async () => testBoostsAndTopup(ownerPage));
+  await section('10. Akce a slevy', async () => testPromotions(ownerPage));
+  await section('11. Hodnocení – odpověď a nahlášení', async () => testReviews(ownerPage));
+  await section('12. Uživatelé a obsluha', async () => testUsers(ownerPage));
+  await section('13. Nástěnka a zpracování objednávek, štítek, balík, výpis, izolace, CSRF', testOrderProcessing);
+  await section('14. Chyby v konzoli', async () => {
+    check('žádné JS pageerror / console.error', pageErrors.length === 0, pageErrors.slice(0, 5).join(' || '));
+  });
+  await browser.close();
+  const n = s => results.filter(r => r.status === s).length;
+  console.log(`\nVýsledek: ${n('PASS')} PASS, ${n('FAIL')} FAIL, ${n('WARN')} WARN`);
+  if (n('FAIL')) { console.log('\nSelhané kontroly:'); for (const r of results.filter(r => r.status === 'FAIL')) console.log(` - ${r.name}${r.detail ? ' — ' + r.detail : ''}`); }
+  process.exit(n('FAIL') ? 1 : 0);
+})().catch(async e => { console.error(e); try { await browser.close(); } catch { /* */ } process.exit(1); });

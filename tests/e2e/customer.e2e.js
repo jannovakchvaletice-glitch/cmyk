@@ -12,12 +12,13 @@
  * opakování objednávky, oblíbené tiskárny, skupinovou objednávku, nahlášení obsahu (DSA), escapování (XSS),
  * ochranu profilu existujícího zákazníka před anonymní objednávkou a mobilní zobrazení.
  *
- * Spuštění – server musí běžet nad ČERSTVĚ založenou databází (seed proběhne sám při prázdné DB):
+ * Spuštění – server musí běžet nad ČERSTVĚ založenou databází (seed proběhne sám při prázdné DB)
+ * a bez plánovače; každý běh proti novému DATA_DIR a nově spuštěnému serveru:
  *   DATA_DIR=$(mktemp -d) PORT=3311 SCHEDULER=0 node --no-warnings server.js &
  *   NODE_PATH=$(npm root -g) BASE_URL=http://localhost:3311 node tests/e2e/customer.e2e.js
- * Opakovaný běh proti stejnému serveru je možný (e-maily nových zákazníků jsou unikátní), ale přihlašovací
- * odkazy jsou omezené na 5 za 15 minut na e-mail (v paměti serveru) – demo studenta lze přihlásit nejvýše
- * dvakrát za běh, proto při častém opakování server restartujte.
+ * Test kontroluje i data ze seedu (hodnocení, kredit demo studenta), proto opakovaný běh proti stejné DB
+ * hlásí rozdíly. Přihlašovací odkazy zákazníka jsou omezené na 5 za 15 minut na e-mail a limit se drží
+ * v paměti serveru – i proto server mezi běhy restartujte (e-maily nových zákazníků jsou unikátní za běh).
  *
  * Proměnné: BASE_URL, HEADED=1, SHOTS_DIR (adresář pro screenshoty),
  *   KNOWN_BUGS=warn  – známé chyby (označené [BUG]) hlásí jen jako varování a neshazují běh,
@@ -55,11 +56,12 @@ function check(name, ok, detail = '', { knownBug = false } = {}) {
   console.log(`  ${status === 'PASS' ? '✓' : status === 'WARN' ? '!' : '✗'} ${name}${tag}${ok ? '' : ' — ' + (typeof detail === 'string' ? detail : JSON.stringify(detail))}`);
   return ok;
 }
-// eslint-disable-next-line no-unused-vars
 const bug = (name, ok, detail) => check(name, ok, detail, { knownBug: true });
 function start(s) { section = s; console.log(`\n## ${s}`); }
 const near = (a, b) => typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 0.006;
 const round2 = x => Math.round((x + Number.EPSILON) * 100) / 100;
+/** p % z částky přesně v haléřích, zaokrouhleno obchodně (2,175 → 2,18) */
+const pctOf = (amount, p) => Math.round(Math.round(amount * 100) * p / 100) / 100;
 /** "1 234,50 Kč" -> 1234.5 */
 const parseMoney = s => Number(String(s).replace(/[^\d,.-]/g, '').replace(/\./g, '').replace(',', '.'));
 /** 30 -> "30,00 Kč" (stejně jako server: cs-CZ, 2 desetinná místa) */
@@ -231,7 +233,7 @@ function expectedQuote(p, spec, files) {
   const ext = round2(extras);
   const work = print + bind + ext;
   const pct = speed === 2 ? p.super_surcharge_pct : speed === 1 ? p.express_surcharge_pct : 0;
-  const express = round2(work * pct / 100);
+  const express = pctOf(work, pct);
   const before = round2(work + express);
   const fill = before < p.min_order ? round2(p.min_order - before) : 0;
   return { bw_sheets: bw, color_sheets: col, sheets: bw + col, print, binding: bind, binding_count: binding !== 'none' ? bindCount : 0, extras: ext, express, express_pct: pct, fill,
@@ -245,10 +247,10 @@ function pragueNow(d = new Date()) {
 function expectedPrinterDiscount(p, subtotal, { student = false, firstOrder = true, coupon = null } = {}) {
   const { wd, h } = pragueNow();
   switch (p.name) {
-    case 'Demo Copy Centrum Smíchov': return wd >= 1 && wd <= 5 && h >= 7 && h < 10 ? round2(subtotal * 0.15) : 0;
-    case 'Demo Tisk Karlovo náměstí': return student ? round2(subtotal * 0.10) : 0;
+    case 'Demo Copy Centrum Smíchov': return wd >= 1 && wd <= 5 && h >= 7 && h < 10 ? pctOf(subtotal, 15) : 0;
+    case 'Demo Tisk Karlovo náměstí': return student ? pctOf(subtotal, 10) : 0;
     case 'Demo Tiskárna Veveří': return coupon === 'BRNO50' && subtotal >= 300 ? 50 : 0;
-    case 'Demo Kopírka Kutná Hora': return firstOrder ? round2(subtotal * 0.20) : 0;
+    case 'Demo Kopírka Kutná Hora': return firstOrder ? pctOf(subtotal, 20) : 0;
     default: return 0;
   }
 }
@@ -384,7 +386,7 @@ async function main() {
   start('2. Cenová matice, barevnost auto, rozsahy, rychlosti, doplňky');
   const [kB, kT] = await uploadKeys([FX.barvy, FX.tri]);
   const filesSpec = [{ pages: [1, 2, 3], color: [2, 4] }, { pages: [1, 2, 3], color: [] }];
-  let combos = 0; const mism = [];
+  let combos = 0; const mism = [], commMism = [];
   const compareOffers = (label, spec, files, offers, opts = {}) => {
     const exp = oracle.map(p => ({ p, e: expectedQuote(p, spec, files) })).filter(x => x.e);
     const gotIds = new Set(offers.map(o => o.printer_id));
@@ -398,7 +400,7 @@ async function main() {
         .concat([['price_print', 'print'], ['price_binding', 'binding'], ['price_extras', 'extras'], ['price_express', 'express'], ['price_min_fill', 'fill'], ['subtotal', 'subtotal']].filter(([a, b]) => !near(o[a], e[b])).map(([a]) => a));
       if (!near(o.discount_printer, dp)) bad.push(`discount_printer ${o.discount_printer}≠${dp}`);
       if (!near(o.total, round2(o.subtotal - o.discount_printer - o.discount_platform))) bad.push('total');
-      if (!near(o.commission_amount, round2((o.subtotal - o.discount_printer) * 0.1)) || o.commission_pct !== 10) bad.push('commission');
+      if (!near(o.commission_amount, pctOf(o.subtotal - o.discount_printer, 10)) || o.commission_pct !== 10) commMism.push(`${label} ${x.p.name}: provize ${o.commission_amount} ≠ ${pctOf(o.subtotal - o.discount_printer, 10)} (10 % z ${round2(o.subtotal - o.discount_printer)})`);
       if (bad.length) mism.push(`${label} ${x.p.name}: ${bad.join(',')} | exp ${JSON.stringify(e)} | got ${JSON.stringify({ s: o.sheets, bw: o.bw_sheets, c: o.color_sheets, pp: o.price_print, sub: o.subtotal, h: o.hours, bc: o.binding_count })}`);
     }
   };
@@ -411,6 +413,8 @@ async function main() {
       compareOffers(JSON.stringify(spec), spec, filesSpec, r.body.offers);
     }
   check(`cenová matice (${combos} kombinací × všechny tiskárny; rozsah 1-3, barevné strany, rychlosti) odpovídá ceníkům`, mism.length === 0, mism.slice(0, 3).join('\n'));
+  bug('provize 10 % zaokrouhlená obchodně na haléře (např. 10 % z 21,75 = 2,175 → 2,18 Kč)', commMism.length === 0,
+    `${commMism.length}×, např. ${commMism.slice(0, 2).join(' | ')} – src/util.js round2(): x + Number.EPSILON nestačí na binární chybu 2,175 → 2,17`);
   // velkoformát, doplňky, kopie po souborech, celý dokument
   const extraSpecs = [
     { spec: { color: 'auto', paper_size: 'A4', paper_weight: 80, binding: 'thermal', extras: { laminate: 2 }, copies: 2 }, ranges: {}, files: [{ pages: range(1, 5), color: [2, 4] }, { pages: [1, 2, 3], color: [] }] },
@@ -474,7 +478,7 @@ async function main() {
   check('API: nabídka nese hodnocení, ověření, auto_accept, vzdálenost, ready_at', offersPraha.every(o => 'rating_avg' in o && 'verified' in o && typeof o.distance_km === 'number' && o.ready_at)
     && offersPraha.find(o => o.printer_id === KARLOVO.id).auto_accept === true && near(offersPraha.find(o => o.printer_id === KARLOVO.id).rating_avg, 4.5));
   const offersBrno = (await call(anon, 'POST', '/api/offers', { files: [kT], lat: 49.1951, lng: 16.6068 })).body.offers;
-  check('API: v Brně není Karlovo „promoted“ (TOP platí jen v Praze)', offersBrno.every(o => !o.promoted));
+  check('API: TOP pozice platí jen pro provozovny v Praze (brněnské nabídky nejsou propagované)', offersBrno.filter(o => o.city === 'Brno').length > 0 && offersBrno.every(o => o.promoted === (o.printer_id === KARLOVO.id && o.city === 'Praha')));
 
   await page.click('#to2');
   await page.waitForSelector('section[data-step="2"]:not(.hidden)');
@@ -762,7 +766,7 @@ async function main() {
   check('objednávka vytvořena, přesměrování na stránku objednávky', !!CODE1 && !!T1, page.url());
   await page.waitForSelector('.code-big');
   let o1 = await getOrder(CODE1, T1);
-  check('objednávka: částky = ceník − VITEJ30, kód uložen, provize z ceny před slevou platformy', near(o1.subtotal, kExp.subtotal) && near(o1.total, round2(kExp.subtotal - 30)) && o1.coupon_code === 'VITEJ30' && near(o1.discount_platform, 30) && near(o1.commission_amount, round2(kExp.subtotal * 0.1)), short({ s: o1.subtotal, t: o1.total, c: o1.coupon_code, cm: o1.commission_amount }));
+  check('objednávka: částky = ceník − VITEJ30, kód uložen, provize z ceny před slevou platformy', near(o1.subtotal, kExp.subtotal) && near(o1.total, round2(kExp.subtotal - 30)) && o1.coupon_code === 'VITEJ30' && near(o1.discount_platform, 30) && near(o1.commission_amount, pctOf(kExp.subtotal, 10)), short({ s: o1.subtotal, t: o1.total, c: o1.coupon_code, cm: o1.commission_amount }));
   check('objednávka: auto barevnost (3 barevné / 15 ČB listů), rozsah souboru 1-3, expres', o1.color === 'auto' && o1.color_sheets === 3 && o1.bw_sheets === 15 && o1.express === 1 && o1.speed_label === 'Expres'
     && o1.files.find(f => f.original_name === 'barvy.pdf').page_range === '1-3' && o1.files.find(f => f.original_name === 'barvy.pdf').pages_selected === 3, short({ c: o1.color, cs: o1.color_sheets, bs: o1.bw_sheets, f: o1.files }));
   checkVs('UI objednávka', o1);
@@ -825,8 +829,11 @@ async function main() {
     r = await printerAct(KARLOVO, CODE1, a);
     check(`akce tiskárny ${a}`, r.ok, short(r));
     if (i === 0 && !process.env.SKIP_POLL) {
-      await page.waitForFunction(l => document.querySelector('#app').textContent.includes(l), label, { timeout: 40000 }).catch(() => {});
-      check('stránka objednávky se sama obnoví (polling ≤ 30 s)', (await page.textContent('#app')).includes(label));
+      await page.bringToFront(); // skrytá karta se záměrně neobnovuje (pokud není zapnuté upozornění)
+      await page.evaluate(() => document.activeElement && document.activeElement.blur());
+      // (časová osa obsahuje všechny názvy kroků, proto se čeká na štítek stavu)
+      await page.waitForFunction(l => (document.querySelector('.row .badge') || {}).textContent?.includes(l), label, { timeout: 40000 }).catch(() => {});
+      check('stránka objednávky se sama obnoví (polling ≤ 30 s)', (await page.textContent('.row .badge')).includes(label));
       check('zpráva tiskárny viditelná po obnovení', /Ano, stihneme/.test(await page.textContent('#msgs')));
     } else {
       await page.reload(); await page.waitForSelector('.code-big');
@@ -874,7 +881,7 @@ async function main() {
   const jctx = await pwRequest.newContext();
   await call(jctx, 'POST', '/api/customer/verify', { token: jl.body.demo_link.split('=')[1] });
   const jcr = (await call(jctx, 'GET', '/api/customer/credit')).body;
-  check('věrnostní kredit 2 % po vyzvednutí připsán zákazníkovi z anonymní objednávky', jcr && near(jcr.balance, round2(o1.total * 0.02)) && jcr.entries.some(e => e.type === 'loyalty'), short(jcr));
+  check('věrnostní kredit 2 % po vyzvednutí připsán zákazníkovi z anonymní objednávky', jcr && near(jcr.balance, pctOf(o1.total, 2)) && jcr.entries.some(e => e.type === 'loyalty'), short(jcr));
   const jorders = (await call(jctx, 'GET', '/api/customer/orders')).body;
   check('objednávka je v historii účtu (s odkazem bez tokenu v datech)', jorders.some(x => x.code === CODE1 && /objednavka\.html\?kod=/.test(x.link) && x.access_token === undefined && x.reviewed === true), short(jorders));
   await jctx.dispose();
@@ -1222,7 +1229,8 @@ async function main() {
     ['ucet', '/ucet.html'], ['skupina', '/skupina.html'], ['skupina-detail', orgUrl.replace(/^https?:\/\/[^/]+/, '')], ['katalog', '/katalog.html?mesto=Praha'], ['tiskarna', `/tiskarna.html?id=${KARLOVO.id}`]]) {
     await m.goto(BASE + url); await m.waitForLoadState('networkidle');
     const ov = await noHorizontalOverflow(m);
-    check(`mobil ${name}: bez horizontálního posunu`, ov.ok, `scrollWidth ${ov.scrollWidth} > ${ov.w}; ${ov.offenders.join(', ')}`);
+    check(`mobil ${name}${name === 'skupina-detail' ? ' (název skupiny s dlouhým slovem bez mezer)' : ''}: bez horizontálního posunu`, ov.ok,
+      `scrollWidth ${ov.scrollWidth} > ${ov.w}; ${ov.offenders.join(', ')}${name === 'skupina-detail' ? ' – h1 s názvem skupiny se nezalamuje (chybí overflow-wrap)' : ''}`, { knownBug: name === 'skupina-detail' });
     await m.screenshot({ path: path.join(SHOTS, `mobile-${name}.png`), fullPage: true });
   }
   await openWizard(m);

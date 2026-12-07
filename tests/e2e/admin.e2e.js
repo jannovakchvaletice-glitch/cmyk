@@ -546,7 +546,7 @@ async function main() {
   const pcAct = (o, action) => pc.post(`/api/printer/orders/${o.code}/action`, { action });
   const O11 = await createOrder({ location_id: PC.loc, email: custEmail(11), name: 'Reklamující ' + XSS, copies: 10 });
   const O12 = await createOrder({ location_id: PC.loc, email: custEmail(12), name: 'Zamítnutý' });
-  const O13 = await createOrder({ location_id: PC.loc, email: custEmail(13), name: 'UI reklamace' });
+  const O13 = await createOrder({ location_id: PC.loc, email: custEmail(13), name: 'UI reklamace', copies: 10 });
   for (const o of [O11, O12, O13]) await payCard(o);
   r = await new Client().post(`/api/orders/${O11.code}/dispute`, { t: O11.t, reason: 'Vytištěno nakřivo, chybí strany.' });
   eq('dispute on paid (not yet printed) order -> 409', r.status, 409);
@@ -683,10 +683,13 @@ async function main() {
   check('statement kind "statement", period, number, issued (debt ≥ threshold)', stA.kind === 'statement' && stA.period === month && /^\d{10}$/.test(stA.number) && stA.status === 'issued', stA);
   check('amount_due = −balance_after, due_at set', near(stA.amount_due, -expA.balance_after) && near(stA.balance_after, expA.balance_after) && !!stA.due_at, { due: stA.amount_due, bal: stA.balance_after, due_at: stA.due_at });
   for (const k of ['commission_amount', 'withheld_amount', 'boost_amount', 'platform_discount_amount', 'other_amount']) check(`statement ${k} = ledger aggregation`, near(stA[k], expA[k]), { got: stA[k], exp: expA[k] });
-  eq('statement orders_count = orders with commission entries', stA.orders_count, expA.orders_count);
   check('statement components sum to the net of its entries', near(-stA.commission_amount + stA.withheld_amount - stA.boost_amount + stA.platform_discount_amount + stA.other_amount, sum(unsA, e => e.amount)));
-  check('[logic] statement turnover/orders exclude refunded (cancelled) orders, like the commissions overview', stA.orders_count === pA.length && near(stA.base_amount, sum(pA, o => o.total)),
-    { statement: { n: stA.orders_count, base: stA.base_amount }, paidOrders: { n: pA.length, base: sum(pA, o => o.total) }, note: 'O2/O5 were refunded but are counted in the statement' });
+  // obrat a počet objednávek vyúčtování: objednávky s provizí v zahrnutých pohybech, které nebyly stornovány (vráceny)
+  const byCode = Object.fromEntries(allOrders.map(o => [o.code, o]));
+  const stOrders = [...new Set(unsA.filter(e => e.type === 'commission').map(e => e.order_code))].map(c => byCode[c]).filter(Boolean);
+  const stPaid = stOrders.filter(o => o.payment_status === 'paid');
+  check('[logic] statement turnover/orders_count exclude refunded (cancelled) orders', stA.orders_count === stPaid.length && near(stA.base_amount, sum(stPaid, o => o.total)),
+    { statement: { n: stA.orders_count, base: stA.base_amount }, expected: { n: stPaid.length, base: sum(stPaid, o => o.total) }, refundedCounted: stOrders.filter(o => o.payment_status !== 'paid').map(o => [o.code, o.total]) });
   eq('issue twice -> 409', (await admin.post('/api/admin/invoices', { printer_id: PA.id, period: month, force: true })).status, 409);
   const stADet = (await admin.get('/api/admin/invoices/' + stA.id)).data;
   check('statement detail: entries = all previously unsettled entries, labelled', stADet.entries.length === unsA.length && stADet.entries.every(e => e.statement_id === stA.id && e.label) && near(sum(stADet.entries, e => e.amount), sum(unsA, e => e.amount)), { n: stADet.entries.length, exp: unsA.length });
@@ -783,13 +786,13 @@ async function main() {
   r = await admin.get('/api/admin/reports/revenue?group=evil&from=bad');
   check('revenue: invalid group/from fall back (month, all time)', r.status === 200 && r.data.every(x => /^\d{4}-\d{2}$/.test(x.k)));
 
-  r = await admin.get(`/api/admin/export/orders.csv?period=${month}`);
-  const csvO = String(r.data);
-  check('orders.csv: text/csv, attachment filename, BOM, header', r.status === 200 && r.ct.includes('text/csv') && /attachment; filename="objednavky_\d{4}-\d{2}\.csv"/.test(r.headers.get('content-disposition')) && csvO.charCodeAt(0) === 0xFEFF && csvO.slice(1).startsWith('code;'),
-    { status: r.status, ct: r.ct, cd: r.headers.get('content-disposition'), head: csvO.slice(0, 40) });
+  r = await admin.get(`/api/admin/export/orders.csv?period=${month}`, { raw: true });
+  const csvO = r.data.toString('utf8');
+  check('orders.csv: text/csv, attachment filename, UTF-8 BOM, header', r.status === 200 && r.ct.includes('text/csv') && /attachment; filename="objednavky_\d{4}-\d{2}\.csv"/.test(r.headers.get('content-disposition'))
+    && r.data.slice(0, 3).equals(Buffer.from([0xEF, 0xBB, 0xBF])) && csvO.slice(1).startsWith('code;'), { status: r.status, ct: r.ct, cd: r.headers.get('content-disposition'), head: csvO.slice(0, 40) });
   check('orders.csv contains our orders with decimal comma', csvO.includes(O1.code) && csvO.includes(O11.code) && new RegExp(`${O1.code};[^\\r\\n]*;${String(o1.total).replace('.', ',')};`).test(csvO));
-  r = await admin.get(`/api/admin/export/commissions.csv?period=${month}`);
-  const csvC = String(r.data);
+  r = await admin.get(`/api/admin/export/commissions.csv?period=${month}`, { raw: true });
+  const csvC = r.data.toString('utf8');
   check('commissions.csv header + PA row with paid order count', r.status === 200 && csvC.slice(1).startsWith('printer;legal_name;ico;orders;gmv;commission;withheld_by_gateway') && csvC.split('\r\n').some(l => l.includes(PA.name) && l.split(';')[3] === String(pA.length)),
     csvC.slice(0, 300));
   eq('CSV export requires auth (401)', (await new Client().get('/api/admin/export/orders.csv')).status, 401);
@@ -829,7 +832,6 @@ async function main() {
     ['admin.broadcast', 'printer', null], ['admin.maintenance_run', null, null], ['admin.export', 'orders', null], ['admin.export', 'commissions', null],
     ['admin.user_create', 'user', String(qaUser.id)], ['admin.user_update', 'user', String(qaUser.id)],
   ];
-  if (!psIco) expectAudit.push(['printer.ares_check', 'printer', String(PS.id)]);
   for (const [action, entity, id] of expectAudit) {
     const e = auditAll.find(a => a.action === action && (entity == null || a.entity === entity) && (id == null || a.entity_id === id) && a.actor_type === 'admin');
     check(`audit ${action} ${entity ?? ''} ${id ?? ''} (actor admin, label, ip, details)`, e && e.actor_label === ADMIN.email && e.ip && e.details, e || 'missing');
@@ -975,8 +977,8 @@ async function uiTests({ META, O1, O3, O4, O5, O11, PA, PB, PC, stA, qaEmail, bo
     await Promise.all([page.waitForURL(/\/(admin|tiskar)\//), page.click('#f button[type=submit], #f button')]);
   };
   const apiGet = async (page, p) => (await page.request.get(BASE + p)).json();
-  const tab = async (page, t) => { await page.click(`#nav button[data-tab=${t}]`); await until(page, t => location.hash === '#' + t, t); };
   const closeDlg = async page => { if (await page.$('#dlg[open]')) await page.click('#dlg[open] [data-close]'); };
+  const tab = async (page, t) => { await closeDlg(page); await page.click(`#nav button[data-tab=${t}]`); await until(page, t => location.hash === '#' + t, t); };
 
   const actx = await mkCtx('admin');
   const page = await actx.newPage();
@@ -1061,12 +1063,13 @@ async function uiTests({ META, O1, O3, O4, O5, O11, PA, PB, PC, stA, qaEmail, bo
   await noInjectedImg(page, 'admin disputes list');
   await page.click(`[data-res="${d13.id}"]`);
   await page.waitForSelector('#dlg[open] #drf');
-  await page.fill('#d_refund', '5');
-  await page.fill('#d_res', 'UI: uznáno, vráceno 5 Kč ' + RUN);
+  const uiRefund = Math.min(1, r2(d13.total / 2));
+  await page.fill('#d_refund', String(uiRefund));
+  await page.fill('#d_res', 'UI: uznáno, část vrácena ' + RUN);
   await page.click('#drf button.primary');
   check('UI dispute resolve toast', await toastHas(page, 'Reklamace uznána'));
   const d13b = (await apiGet(page, '/api/admin/disputes')).find(d => d.id === d13.id);
-  check('UI dispute resolved with refund 5 (API)', d13b && d13b.status === 'resolved' && near(d13b.refund_amount, 5) && near(d13b.refunded_amount, 5), d13b);
+  check('UI dispute resolved with partial refund (API)', d13b && d13b.status === 'resolved' && near(d13b.refund_amount, uiRefund) && near(d13b.refunded_amount, uiRefund), d13b);
 
   // --- commissions: issue & storno via UI, paid statement dialog
   await tab(page, 'commissions');

@@ -372,14 +372,16 @@ function issueStatement(req, printerId, period) {
   const threshold = Number(getSetting('settlement_threshold') || 0);
   const due = balanceAfter < 0 && -balanceAfter >= threshold ? -balanceAfter : 0;
   const orderIds = [...new Set(entries.filter(e => e.order_id && e.type === 'commission').map(e => e.order_id))];
-  const gmv = orderIds.length ? db.prepare(`SELECT COALESCE(SUM(total),0) s FROM orders WHERE id IN (${orderIds.map(() => '?').join(',')})`).get(...orderIds).s : 0;
+  // obrat a počet objednávek bez zrušených (vrácených) objednávek – jejich provize je v deníku stornována
+  const countedIds = orderIds.length ? db.prepare(`SELECT id FROM orders WHERE status <> 'cancelled' AND id IN (${orderIds.map(() => '?').join(',')})`).all(...orderIds).map(r => r.id) : [];
+  const gmv = countedIds.length ? db.prepare(`SELECT COALESCE(SUM(total),0) s FROM orders WHERE id IN (${countedIds.map(() => '?').join(',')})`).get(...countedIds).s : 0;
   return tx(() => {
     const seq = db.prepare(`SELECT COUNT(*) c FROM invoices WHERE substr(number,1,6) = ?`).get(period.replace('-', '')).c + 1;
     const number = period.replace('-', '') + String(seq).padStart(4, '0');
     const dueAt = new Date(Date.now() + Number(getSetting('invoice_due_days') || 14) * 864e5).toISOString().slice(0, 10);
     const r = db.prepare(`INSERT INTO invoices(number, printer_id, period, orders_count, base_amount, commission_amount, due_at, status, kind,
         withheld_amount, boost_amount, platform_discount_amount, other_amount, balance_after, amount_due) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'statement', ?, ?, ?, ?, ?, ?)`)
-      .run(number, printerId, period, orderIds.length, util.round2(gmv), commission, due ? dueAt : null, due ? 'issued' : 'settled',
+      .run(number, printerId, period, countedIds.length, util.round2(gmv), commission, due ? dueAt : null, due ? 'issued' : 'settled',
         withheld, boosts, platDisc, other, balanceAfter, util.round2(due));
     const id = Number(r.lastInsertRowid);
     db.prepare(`UPDATE ledger SET statement_id = ? WHERE id IN (${entries.map(() => '?').join(',')})`).run(id, ...entries.map(e => e.id));
@@ -428,7 +430,7 @@ router.get('/invoices', (_req, res) => {
 router.get('/invoices/:id', (req, res) => {
   const inv = db.prepare(`SELECT i.*, p.name AS legal_name, p.ico, p.dic, p.legal_address FROM invoices i JOIN printers p ON p.id = i.printer_id WHERE i.id = ?`).get(req.params.id);
   if (!inv) throw new HttpError(404, 'Vyúčtování nenalezeno.');
-  inv.orders = db.prepare('SELECT code, paid_at, total, commission_pct, commission_amount, payment_method, withheld_amount FROM orders WHERE invoice_id = ? ORDER BY paid_at').all(inv.id);
+  inv.orders = db.prepare(`SELECT code, paid_at, total, commission_pct, commission_amount, payment_method, withheld_amount FROM orders WHERE invoice_id = ? AND status <> 'cancelled' ORDER BY paid_at`).all(inv.id);
   inv.entries = db.prepare(`SELECT l.*, o.code AS order_code FROM ledger l LEFT JOIN orders o ON o.id = l.order_id WHERE l.statement_id = ? ORDER BY l.id`).all(inv.id)
     .map(e => ({ ...e, label: ledger.LEDGER_TYPES[e.type] || e.type }));
   res.json(inv);
