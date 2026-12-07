@@ -5,6 +5,7 @@
 <title>Tiskárna – CMYK.cz</title>
 <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/customer.css">
 </head>
 <body>
 <main class="container" style="margin-top:24px" id="app"></main>
@@ -12,39 +13,101 @@
 <script src="/js/common.js"></script>
 <script>
 'use strict';
+const PID = new URLSearchParams(location.search).get('id');
+const dOnly = s => { const d = parseTs(s) || new Date(s); return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString('cs-CZ', { timeZone: 'Europe/Prague' }) : '–'; };
+const starsTxt = n => '★'.repeat(n) + '☆'.repeat(5 - n);
+
+function reportDialog(entity, id, label) {
+  const d = openDialog(entity === 'review' ? 'Nahlásit hodnocení' : 'Nahlásit profil tiskárny', `
+    <form id="repForm" novalidate>
+      <p class="small muted">Nahlašujete: ${esc(label)}. Hlášení posoudí provozovatel platformy CMYK.cz. Uveďte prosím, v čem je obsah protiprávní nebo v rozporu s pravidly (např. urážky, nepravdivé údaje, osobní údaje, spam).</p>
+      <div class="field"><label for="repReason">Důvod nahlášení</label><textarea id="repReason" rows="4" maxlength="2000" required></textarea></div>
+      <div class="field"><label for="repEmail">Váš e-mail <span class="muted">(nepovinné – pro informaci o vyřízení)</span></label>
+        <input id="repEmail" type="email" autocomplete="email" value="${esc(window.CUSTOMER ? window.CUSTOMER.email : '')}"></div>
+      <button class="btn primary" type="submit" id="repBtn">Odeslat hlášení</button>
+    </form>`);
+  $('#repReason', d).focus();
+  $('#repForm', d).onsubmit = async ev => {
+    ev.preventDefault();
+    const reason = $('#repReason', d).value.trim(), email = $('#repEmail', d).value.trim();
+    if (reason.length < 5) { $('#repReason', d).focus(); return toast('Popište prosím, proč obsah nahlašujete (alespoň 5 znaků).', true); }
+    const btn = $('#repBtn', d); btn.disabled = true;
+    try {
+      await api('/api/reports', { method: 'POST', body: { entity, entity_id: Number(id), reason, ...(email ? { email } : {}) } });
+      d.close();
+      toast('Děkujeme, hlášení jsme přijali a posoudíme ho.');
+    } catch (e) { btn.disabled = false; fail(e); }
+  };
+}
+
 (async () => {
   await renderChrome();
   const meta = await api('/api/meta');
   let p;
-  try { p = await api('/api/printers/' + encodeURIComponent(new URLSearchParams(location.search).get('id'))); }
+  try { p = await api('/api/printers/' + encodeURIComponent(PID)); }
   catch (e) { $('#app').innerHTML = `<div class="alert err">${esc(e.message)}</div>`; return; }
+  const [reviews, favs] = await Promise.all([
+    api('/api/printers/' + encodeURIComponent(PID) + '/reviews').catch(() => []),
+    window.CUSTOMER ? api('/api/customer/favorites').catch(() => []) : Promise.resolve([]),
+  ]);
+  const isFav = favs.some(f => Number(f.id) === Number(p.id));
   document.title = p.name + ' – CMYK.cz';
   const groups = {};
   for (const x of p.prices) { const k = `${x.paper_size} ${x.paper_weight} g/m²`; (groups[k] ||= {})[x.color + '_' + x.sides] = x.price; }
   const cell = v => v != null ? money(v) : '<span class="muted">–</span>';
+  const locName = id => { const l = p.locations.find(x => x.id === id); return l ? l.name : null; };
+  const bOrder = ['ring', 'thermal', 'hard'];
+  const bindings = [...p.bindings].sort((a, b) => bOrder.indexOf(a.type) - bOrder.indexOf(b.type));
   $('#app').innerHTML = `
-    <div class="row"><h1 style="margin:0">${esc(p.name)}</h1><div class="spacer"></div><a class="btn primary" href="/objednat.html">Objednat tisk</a></div>
+    <div class="title-row"><h1>${esc(p.name)}</h1>${cmykFavButton(p.id, isFav)}<div class="spacer"></div><a class="btn primary" href="/objednat.html">Objednat tisk zde</a></div>
+    <div class="meta-line row" style="margin-top:8px">${cmykRating(p.rating)}
+      ${p.verified ? '<span class="badge verified" title="Provozovatel ověřil údaje o tiskárně">✓ Ověřená tiskárna</span>' : '<span class="badge" title="Údaje tiskárny zatím provozovatel neověřil">neověřená</span>'}
+      ${p.paused ? '<span class="badge warn">dočasně nepřijímá objednávky</span>' : ''}</div>
     <p class="muted">${esc(p.legal_name)}${p.ico ? ' · IČO ' + esc(p.ico) : ''}</p>
     ${p.description ? `<p>${esc(p.description)}</p>` : ''}
-    <div class="grid two">
+    ${p.closures && p.closures.length ? `<div class="alert warn"><strong>Plánované uzavření:</strong><ul class="plain-list">${p.closures.map(c => `<li>${dOnly(c.date_from)}${c.date_to !== c.date_from ? ' – ' + dOnly(c.date_to) : ''}${c.location_id ? ` (${esc(locName(c.location_id) || 'pobočka')})` : ' (všechny pobočky)'}${c.note ? ' – ' + esc(c.note) : ''}</li>`).join('')}</ul></div>` : ''}
+    ${p.promotions && p.promotions.length ? `<div class="card"><h3>Akce a slevy</h3><ul class="promo-list">${p.promotions.map(x => `<li>${cmykPromoText(x)}</li>`).join('')}</ul>
+      <p class="small muted" style="margin:0">Sleva se uplatní automaticky v nabídce při objednávce, pokud splňujete podmínky${p.promotions.some(x => x.has_code) ? ' (u akce se slevovým kódem jej zadejte při objednávce)' : ''}.</p></div>` : ''}
+    <div class="grid two" style="margin-top:16px">
       <div>
         <div class="card"><h3>Ceník (Kč za list)</h3>
-          <div class="tbl-wrap"><table class="tbl"><tr><th>Papír</th><th>ČB 1str.</th><th>ČB 2str.</th><th>Barva 1str.</th><th>Barva 2str.</th></tr>
-          ${Object.entries(groups).map(([k, g]) => `<tr><td>${k}</td><td>${cell(g.bw_simplex)}</td><td>${cell(g.bw_duplex)}</td><td>${cell(g.color_simplex)}</td><td>${cell(g.color_duplex)}</td></tr>`).join('')}
+          <div class="tbl-wrap"><table class="tbl price-tbl"><tr><th>Papír</th><th>ČB 1str.</th><th>ČB 2str.</th><th>Barva 1str.</th><th>Barva 2str.</th></tr>
+          ${Object.entries(groups).sort(([a], [b]) => { const sz = k => meta.paper_sizes.indexOf(k.split(' ')[0]); return sz(a) - sz(b) || parseInt(a.split(' ')[1]) - parseInt(b.split(' ')[1]); }).map(([k, g]) => `<tr><td style="white-space:nowrap">${esc(k)}</td><td>${cell(g.bw_simplex)}</td><td>${cell(g.bw_duplex)}</td><td>${cell(g.color_simplex)}</td><td>${cell(g.color_duplex)}</td></tr>`).join('')}
           </table></div>
-          <p class="small" style="margin-top:10px">
-            ${p.bindings.map(b => `${meta.bindings[b.type]}: ${money(b.price)} / ks`).join('<br>') || 'Vazbu tiskárna nenabízí.'}<br>
-            Běžné vyhotovení: do ${p.standard_hours} h${p.express_enabled ? ` · Expres: do ${p.express_hours} h (příplatek ${num(p.express_surcharge_pct)} %)` : ''}<br>
-            ${p.min_order ? `Minimální objednávka: ${money(p.min_order)}` : ''}</p>
+          <h3 style="margin-top:16px">Vazba</h3>
+          <p class="small">${bindings.map(b => `${esc(meta.bindings[b.type] || b.type)}: ${money(b.price)} / ks`).join('<br>') || 'Vazbu tiskárna nenabízí.'}</p>
+          ${p.extras && p.extras.length ? `<h3>Doplňkové služby</h3><p class="small">${p.extras.map(x => { const e = meta.extras[x.type] || { label: x.type, unit: 'ks' }; return `${esc(e.label)}: ${money(x.price)} / ${esc(e.unit)}`; }).join('<br>')}</p>` : ''}
+          <h3>Termíny vyhotovení</h3>
+          <p class="small">Běžné vyhotovení: do ${num(p.standard_hours)} h
+            ${p.express_enabled ? `<br>Expres: do ${num(p.express_hours)} h (příplatek ${num(p.express_surcharge_pct)} %)` : ''}
+            ${p.services.super ? `<br>Super expres: do ${num(p.super_hours)} h (příplatek ${num(p.super_surcharge_pct)} %)` : ''}
+            <br><span class="muted">Lhůty běží v otevírací době provozovny.</span>
+            ${p.min_order ? `<br>Minimální objednávka: ${money(p.min_order)}` : ''}</p>
         </div>
+        ${p.services_text ? `<div class="card"><h3>Další služby a produkty</h3><p style="white-space:pre-line;margin:0">${esc(p.services_text)}</p>
+          <p class="small muted" style="margin:8px 0 0">Tyto služby objednávejte přímo u tiskárny.</p></div>` : ''}
         <div class="card"><h3>Kontakt</h3><p>${p.email ? `E-mail: ${esc(p.email)}<br>` : ''}${p.phone ? `Telefon: ${esc(p.phone)}<br>` : ''}${p.web ? `Web: ${esc(p.web)}` : ''}</p></div>
       </div>
       <div>
-        <div id="map" class="map" style="height:300px"></div>
+        <div id="map" class="map" style="height:300px" role="region" aria-label="Mapa provozoven"></div>
         ${p.locations.map(l => `<div class="card"><div class="row"><h3 style="margin:0">${esc(l.name)}</h3><div class="spacer"></div>${l.open_now ? '<span class="badge ok">otevřeno</span>' : '<span class="badge">zavřeno</span>'}</div>
           <p>${esc(l.street)}, ${esc(l.zip || '')} ${esc(l.city)}${l.phone ? '<br>Tel.: ' + esc(l.phone) : ''}</p>${hoursTable(l.hours)}</div>`).join('')}
       </div>
-    </div>`;
+    </div>
+    <section class="card" aria-labelledby="hRev" style="margin-top:16px">
+      <div class="row"><h2 id="hRev" style="margin:0">Hodnocení zákazníků</h2><div class="spacer"></div>${cmykRating(p.rating)}</div>
+      <p class="small muted">Hodnotit mohou jen zákazníci, kteří u tiskárny objednávku skutečně vyzvedli. Tiskárna může na hodnocení veřejně odpovědět; nevhodný obsah můžete nahlásit.</p>
+      ${reviews.length ? reviews.map(r => `<article class="review">
+        <div class="row"><span class="stars" aria-label="${r.stars} z 5 hvězdiček">${starsTxt(r.stars)}</span><strong>${esc(r.author || 'Zákazník')}</strong>
+          <span class="muted small">${dOnly(r.created_at)}</span><div class="spacer"></div>
+          <button type="button" class="linkish" data-report="${Number(r.id)}">Nahlásit</button></div>
+        ${r.comment ? `<p style="margin:6px 0 0">${esc(r.comment)}</p>` : ''}
+        ${r.reply ? `<div class="reply"><strong>Odpověď tiskárny:</strong> ${esc(r.reply)}</div>` : ''}
+      </article>`).join('') : '<p class="muted">Tiskárna zatím nemá žádné hodnocení.</p>'}
+    </section>
+    <p class="small muted" style="margin-top:12px">Obsahuje profil nepravdivé nebo protiprávní údaje? <button type="button" class="linkish" id="reportPrinter">Nahlásit profil</button></p>`;
+  $$('[data-report]').forEach(b => b.onclick = () => reportDialog('review', b.dataset.report, 'hodnocení od ' + (reviews.find(r => String(r.id) === b.dataset.report) || {}).author));
+  $('#reportPrinter').onclick = () => reportDialog('printer', p.id, 'profil tiskárny ' + p.name);
   const map = makeMap('map');
   const b = p.locations.map(l => { L.marker([l.lat, l.lng], { icon: pin() }).addTo(map).bindPopup(esc(l.name)); return [l.lat, l.lng]; });
   if (b.length) map.fitBounds(b, { padding: [40, 40], maxZoom: 15 });

@@ -142,7 +142,7 @@ async function loadCredit() {
     <p class="small muted">${n ? `Doporučil(a) jste ${n} ${cmykPlural(n, 'zákazníka', 'zákazníky', 'zákazníků')}.` : 'Zatím jste nikoho nedoporučil(a).'}</p>
     <h3 style="margin-top:18px">Pohyby kreditu</h3>
     ${cr.entries.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Datum</th><th>Popis</th><th class="right">Částka</th></tr></thead><tbody>
-      ${cr.entries.map(e => `<tr><td>${ucetDate(e.ts)}</td><td>${esc(CREDIT_TYPES[e.type] || e.type)}${e.note ? `<div class="small muted">${esc(String(e.note).replace(/\s*#\d+#/g, ''))}</div>` : ''}</td>
+      ${cr.entries.map(e => `<tr><td>${ucetDate(e.ts)}</td><td>${esc(e.note ? String(e.note).replace(/\s*#\d+#/g, '') : (CREDIT_TYPES[e.type] || e.type))}</td>
         <td class="right ${e.amount >= 0 ? 'amount-plus' : 'amount-minus'}">${e.amount >= 0 ? '+' : '−'}${money(Math.abs(e.amount))}</td></tr>`).join('')}
       </tbody></table></div>` : '<p class="muted small">Zatím žádné pohyby.</p>'}`;
   $$('[data-copy]', $('#credit')).forEach(b => b.onclick = () => copyField($('#' + b.dataset.copy)));

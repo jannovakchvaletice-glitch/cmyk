@@ -5,14 +5,16 @@
 <title>Tiskárny – CMYK.cz</title>
 <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/customer.css">
 </head>
 <body>
 <main class="container" style="margin-top:24px">
   <div class="row"><h1 style="margin:0">Katalog tiskáren</h1><div class="spacer"></div>
-    <label for="city" style="margin:0">Město</label><select id="city" style="width:auto"><option value="">Všechna města</option></select></div>
-  <div class="grid two" style="margin-top:18px">
-    <div id="list"></div>
-    <div><div id="map" class="map" style="height:600px;position:sticky;top:80px"></div></div>
+    <label for="city" style="margin:0">Město</label><select id="city" style="width:auto;max-width:60vw"><option value="">Všechna města</option></select></div>
+  <p class="sort-note" id="sortNote"></p>
+  <div class="grid two cat-layout" style="margin-top:12px">
+    <div id="list" aria-live="polite"></div>
+    <div><div id="map" class="map cat-map" role="region" aria-label="Mapa tiskáren"></div></div>
   </div>
 </main>
 <script src="/vendor/leaflet/leaflet.js"></script>
@@ -20,21 +22,38 @@
 <script>
 'use strict';
 let map, layer;
+function serviceBadges(p) {
+  const s = p.services;
+  return [
+    '<span class="badge">ČB</span>',
+    s.color && '<span class="badge">barevně</span>', s.duplex && '<span class="badge">oboustranně</span>',
+    s.a3 && '<span class="badge">A3</span>', s.large && '<span class="badge">velkoformát A2–A0</span>',
+    s.ring && '<span class="badge">kroužková vazba</span>', s.thesis && '<span class="badge mag">pevná vazba (závěrečné práce)</span>',
+    p.express_enabled && `<span class="badge cyan">expres do ${num(p.express_hours)} h</span>`,
+    s.super && '<span class="badge cyan">super expres</span>',
+  ].filter(Boolean).join('');
+}
 async function load() {
   const city = $('#city').value;
   const printers = await api('/api/printers' + (city ? '?city=' + encodeURIComponent(city) : ''));
+  const anyPromoted = printers.some(p => p.promoted);
+  $('#sortNote').innerHTML = city
+    ? `Řazení: ${anyPromoted ? 'nejprve tiskárny se zaplacenou vyšší pozicí (označené „Propagováno“), dále ' : ''}abecedně podle názvu. Při objednávce řadíte nabídky sami podle ceny, vzdálenosti, rychlosti nebo hodnocení.`
+    : 'Řazení abecedně podle názvu. Při objednávce řadíte nabídky sami podle ceny, vzdálenosti, rychlosti nebo hodnocení.';
   $('#list').innerHTML = printers.length ? printers.map(p => {
     const locs = p.locations.filter(l => !city || l.city === city);
-    return `<div class="card">
-      <div class="row"><h3 style="margin:0"><a href="/tiskarna.html?id=${p.id}">${esc(p.name)}</a></h3><div class="spacer"></div>
-      ${p.from_price_a4_bw != null ? `<span class="badge mag">A4 ČB od ${money(p.from_price_a4_bw)}</span>` : ''}</div>
-      <div class="row small" style="margin:8px 0">
-        <span class="badge">ČB</span>${p.services.color ? '<span class="badge">barevně</span>' : ''}${p.services.duplex ? '<span class="badge">oboustranně</span>' : ''}
-        ${p.services.a3 ? '<span class="badge">A3</span>' : ''}${p.services.ring ? '<span class="badge">kroužková vazba</span>' : ''}
-        ${p.express_enabled ? `<span class="badge cyan">expres do ${p.express_hours} h</span>` : ''}
-      </div>
+    return `<article class="card pcard${p.promoted ? ' promoted' : ''}${p.highlighted ? ' highlighted' : ''}">
+      ${p.promoted ? '<div style="margin-bottom:6px"><span class="badge promo-label" title="Tiskárna si v tomto městě zaplatila vyšší pozici ve výpisu">Propagováno</span></div>' : ''}
+      <div class="head"><h3><a href="/tiskarna.html?id=${Number(p.id)}">${esc(p.name)}</a></h3>
+        ${cmykFavButton(p.id, !!p.favorite)}</div>
+      <div class="meta-line">${cmykRating(p.rating)}
+        ${p.verified ? '<span class="badge verified" title="Provozovatel ověřil údaje o tiskárně">✓ Ověřená tiskárna</span>' : ''}
+        ${p.from_price_a4_bw != null ? `<span class="badge mag">A4 ČB od ${money(p.from_price_a4_bw)}</span>` : ''}
+        ${p.paused ? '<span class="badge warn">dočasně nepřijímá objednávky</span>' : ''}</div>
+      <div class="row small" style="margin:8px 0;gap:6px">${serviceBadges(p)}</div>
+      ${p.promotions && p.promotions.length ? `<ul class="promo-list" aria-label="Akce tiskárny">${p.promotions.map(x => `<li>${cmykPromoText(x)}</li>`).join('')}</ul>` : ''}
       ${locs.map(l => `<div class="small">📍 ${esc(l.name)} – ${esc(l.street)}, ${esc(l.city)} ${l.open_now ? '<span class="badge ok">otevřeno</span>' : '<span class="badge">zavřeno</span>'}</div>`).join('')}
-    </div>`;
+    </article>`;
   }).join('') : '<div class="alert info">V tomto městě zatím nemáme žádnou tiskárnu.</div>';
   if (layer) layer.remove();
   layer = L.layerGroup().addTo(map);
@@ -53,7 +72,12 @@ async function load() {
   const q = new URLSearchParams(location.search).get('mesto');
   if (q) $('#city').value = q;
   map = makeMap('map');
-  $('#city').onchange = () => load().catch(fail);
+  $('#city').onchange = () => {
+    const u = new URL(location.href);
+    if ($('#city').value) u.searchParams.set('mesto', $('#city').value); else u.searchParams.delete('mesto');
+    history.replaceState(null, '', u);
+    load().catch(fail);
+  };
   await load();
 })().catch(fail);
 </script>

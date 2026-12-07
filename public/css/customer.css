@@ -81,3 +81,8 @@
 /* podmínky */
 .terms h3 { margin-top: 22px; }
 .terms ul { padding-left: 20px; }
+
+/* položky mřížky se nesmí roztáhnout přes šířku displeje (široké tabulky se posouvají uvnitř .tbl-wrap) */
+.grid > * { min-width: 0; }
+.price-tbl td, .price-tbl th { white-space: nowrap; }
+table.tbl th.right, table.tbl td.right { text-align: right; }

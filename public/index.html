@@ -5,6 +5,7 @@
 <title>CMYK.cz – tisk k vyzvednutí bez čekání</title>
 <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/customer.css">
 </head>
 <body>
 <section class="hero">
@@ -16,7 +17,7 @@
         <a href="/objednat.html" class="btn primary big">Objednat tisk</a>
         <a href="/katalog.html" class="btn big">Najít tiskárnu</a>
       </div>
-      <p class="muted small" style="margin-top:18px">PDF, Word, PowerPoint, Excel, obrázky · ČB i barevně · jednostranně i oboustranně · A4/A3 · kroužková vazba · expres</p>
+      <p class="muted small" style="margin-top:18px">PDF, Word, PowerPoint, Excel, obrázky · ČB i barevně · jednostranně i oboustranně · A4 až A0 · kroužková, lepená i pevná vazba · expres i super expres</p>
     </div>
     <div>
       <div class="row" style="margin-bottom:8px"><strong>Tiskárny na mapě</strong><div class="spacer"></div>
@@ -33,7 +34,33 @@
       <div class="card"><h3>Nahraj soubory</h3><p class="muted">Soubory převedeme do PDF a spočítáme strany.</p></div>
       <div class="card"><h3>Zvol parametry</h3><p class="muted">Barevně/ČB, oboustranně, gramáž, vazba, počet kopií, případně expres.</p></div>
       <div class="card"><h3>Vyber tiskárnu a zaplať</h3><p class="muted">Porovnej nejbližší, nejlevnější a nejrychlejší nabídky. Platba kartou nebo QR.</p></div>
-      <div class="card"><h3>Vyzvedni</h3><p class="muted">Jakmile je tisk hotový, přijde ti e-mail. Stačí přijít a nahlásit kód objednávky.</p></div>
+      <div class="card"><h3>Vyzvedni</h3><p class="muted">Jakmile je tisk hotový, přijde ti e-mail, případně i SMS. Stačí přijít a nahlásit kód objednávky.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="vyhody" style="padding-top:0">
+  <div class="container">
+    <h2>Co ti CMYK.cz usnadní</h2>
+    <div class="features">
+      <div class="card"><h3><span class="ico" style="background:var(--c)" aria-hidden="true">%</span>Studentské slevy a akce</h3>
+        <p class="muted">Přihlas se školním e-mailem a automaticky se ti uplatní studentské akce tiskáren. Další akce (happy hours, sleva na první objednávku, slevové kódy) vidíš rovnou v katalogu i v nabídkách.</p>
+        <a href="/katalog.html">Akce v katalogu</a></div>
+      <div class="card"><h3><span class="ico" style="background:var(--m)" aria-hidden="true">★</span>Věrnostní kredit</h3>
+        <p class="muted">Z každé vyzvednuté objednávky ti připíšeme <strong data-meta="loyalty_pct">2 %</strong> jako kredit na další tisk. Za doporučení nového zákazníka získáš <strong data-meta="referral_bonus">30 Kč</strong>, on dostane slevu <strong data-meta="referral_welcome">30 Kč</strong> na první objednávku.</p>
+        <a href="/ucet.html">Můj účet a odkaz pro přátele</a></div>
+      <div class="card"><h3><span class="ico" style="background:var(--k)" aria-hidden="true">↻</span>Opakování jedním klikem</h3>
+        <p class="muted">V historii objednávek stačí kliknout na „Objednat znovu“ – soubory i parametry se předvyplní (dokud jsou soubory uloženy).</p>
+        <a href="/ucet.html">Historie objednávek</a></div>
+      <div class="card"><h3><span class="ico" style="background:var(--y);color:var(--k)" aria-hidden="true">§</span>Závěrečné práce</h3>
+        <p class="muted">Pevná vazba do desek, ražba písma, kapsa na CD/USB. Zadej termín odevzdání a ukážeme ti, které tiskárny ho stihnou.</p>
+        <a href="/objednat.html">Objednat tisk práce</a></div>
+      <div class="card"><h3><span class="ico" style="background:var(--c)" aria-hidden="true">+</span>Skupinové objednávky</h3>
+        <p class="muted">Skripta pro celý kroužek: pošli spolužákům odkaz, každý nahraje své soubory a počet kopií, ty odešleš jednu objednávku.</p>
+        <a href="/skupina.html">Založit skupinu</a></div>
+      <div class="card"><h3><span class="ico" style="background:var(--m)" aria-hidden="true">⚡</span>Super expres a SMS</h3>
+        <p class="muted">Spěcháš? Vybrané tiskárny nabízejí kromě expresu i super expres. O připraveném tisku tě můžeme informovat SMS.</p>
+        <a href="/katalog.html">Tiskárny se super expresem</a></div>
     </div>
   </div>
 </section>
@@ -62,6 +89,7 @@
   const [meta, printers] = await Promise.all([api('/api/meta'), api('/api/printers')]);
   $('#printerCount').textContent = printers.length;
   $('#commissionPct').textContent = num(meta.commission_pct) + ' %';
+  document.querySelectorAll('[data-meta]').forEach(el => { const k = el.dataset.meta, v = meta[k]; if (v == null) return; el.textContent = k.endsWith('_pct') ? num(v) + ' %' : num(v) + ' Kč'; });
   const sel = $('#cityJump');
   meta.cities.forEach(c => sel.insertAdjacentHTML('beforeend', `<option value="${c.lat},${c.lng}">${esc(c.name)}</option>`));
   const map = makeMap('map');
