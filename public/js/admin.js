@@ -34,8 +34,11 @@ async function orders() {
     <input id="q" placeholder="Hledat kód, e-mail, telefon, tiskárnu" style="max-width:300px">
     <select id="st" style="width:auto"><option value="">Všechny stavy</option>${Object.entries(META.status_labels).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></div>
     <div id="list" style="margin-top:14px"></div>`;
+  let seq = 0;
   const load = async () => {
+    const my = ++seq; // zahodit odpovědi, které předběhl novější dotaz
     const rows = await api(`/api/admin/orders?q=${encodeURIComponent($('#q').value)}&status=${$('#st').value}`);
+    if (my !== seq || !$('#list')) return;
     $('#list').innerHTML = `<div class="tbl-wrap"><table class="tbl"><tr><th>Kód</th><th>Vytvořeno</th><th>Stav</th><th>Tiskárna</th><th>Zákazník</th><th class="right">Cena</th><th class="right">Provize</th><th>Faktura</th></tr>
       ${rows.map(o => `<tr class="click" data-code="${o.code}"><td><strong>${esc(o.code)}</strong></td><td class="small">${dt(o.created_at)}</td><td>${statusBadge(o.status, o.status_label)}</td>
         <td class="small">${esc(o.printer_name)}<br><span class="muted">${esc(o.location_name || '')}</span></td><td class="small">${esc(o.contact_email)}<br>${esc(o.contact_phone)}</td>
@@ -144,11 +147,14 @@ async function printerDetail(id) {
 async function customers() {
   C().innerHTML = `<div class="row"><h2 style="margin:0">Zákazníci</h2><div class="spacer"></div><input id="q" placeholder="Hledat e-mail, telefon, jméno" style="max-width:300px"></div><div id="list" style="margin-top:14px"></div>`;
   const load = async () => {
+    const my = ++load.seq;
     const rows = await api('/api/admin/customers?q=' + encodeURIComponent($('#q').value));
+    if (my !== load.seq) return;
     $('#list').innerHTML = `<div class="tbl-wrap"><table class="tbl"><tr><th>#</th><th>E-mail</th><th>Telefon</th><th>Jméno</th><th>Objednávek</th><th class="right">Utraceno</th><th>Poslední objednávka</th></tr>
       ${rows.map(c => `<tr class="click" data-id="${c.id}"><td>${c.id}</td><td>${esc(c.email)}</td><td>${esc(c.phone || '')}</td><td>${esc(c.name || '')}</td><td>${c.orders_count}</td><td class="right">${money(c.spent)}</td><td class="small">${dt(c.last_order_at)}</td></tr>`).join('')}</table></div>`;
     $$('tr[data-id]').forEach(tr => tr.onclick = () => customerDetail(+tr.dataset.id));
   };
+  load.seq = 0;
   $('#q').oninput = () => load().catch(fail);
   await load();
 }
@@ -255,11 +261,14 @@ async function audit() {
   C().innerHTML = `<div class="row"><h2 style="margin:0">Auditní log</h2><div class="spacer"></div><input id="q" placeholder="Filtrovat (akce, kód, uživatel…)" style="max-width:320px"></div>
     <p class="muted small">Neměnný záznam všech změnových akcí: kdo (role, účet), kdy, co, nad jakým objektem a z jaké IP adresy.</p><div id="list"></div>`;
   const load = async () => {
+    const my = ++load.seq;
     const rows = await api('/api/admin/audit?q=' + encodeURIComponent($('#q').value));
+    if (my !== load.seq) return;
     $('#list').innerHTML = `<div class="tbl-wrap"><table class="tbl"><tr><th>Čas</th><th>Aktér</th><th>Akce</th><th>Objekt</th><th>Detail</th><th>IP</th></tr>
       ${rows.map(a => `<tr><td class="small" style="white-space:nowrap">${dt(a.ts)}</td><td class="small"><span class="badge">${esc(a.actor_type)}</span> ${esc(a.actor_label || '')}</td>
         <td><strong>${esc(a.action)}</strong></td><td class="small">${esc(a.entity || '')} ${esc(a.entity_id || '')}</td><td class="small" style="max-width:380px;word-break:break-all">${fmtDetails(a.details)}</td><td class="small">${esc(a.ip || '')}</td></tr>`).join('')}</table></div>`;
   };
+  load.seq = 0;
   $('#q').oninput = () => load().catch(fail);
   await load();
 }

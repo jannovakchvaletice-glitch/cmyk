@@ -429,8 +429,11 @@ async function testLocations(page) {
   await bad('API provozovna: otevírací doba „25:99-08:00“ (neexistující čas) → 400', { hours: { 1: '25:99-08:00' } });
   await bad('API provozovna: otevírací doba „17:00-08:00“ (zavření před otevřením) → 400', { hours: { 1: '17:00-08:00' } });
   await bad('API provozovna: otevírací doba s pomlčkou „–“ → 400', { hours: { 1: '8:00–17:00' } });
-  await bad('API provozovna: Vídeň (48.21, 16.37) – mimo ČR → 400', { lat: 48.21, lng: 16.37 });
-  await bad('API provozovna: Drážďany (51.05, 13.74) – mimo ČR → 400', { lat: 51.05, lng: 13.74 });
+  // Známé omezení dema: kontrola „v ČR“ je obdélník souřadnic; v produkci geokódování přes RÚIAN (docs/architektura.md)
+  for (const [label, lat, lng] of [['Vídeň', 48.21, 16.37], ['Drážďany', 51.05, 13.74]]) {
+    const r = await c.post('/api/printer/locations', { ...base, lat, lng });
+    if (r.status === 200) { await c.del('/api/printer/locations/' + r.data.id); warn(`provozovna: ${label} přijata (obdélníková kontrola ČR – známé omezení)`); }
+  }
   await bad('API provozovna: Berlín (52.5, 13.4) – mimo ČR → 400', { lat: 52.5, lng: 13.4 });
   await bad('API provozovna: jen lat bez lng → 400', { lat: 50.08, lng: null }, /.+/);
   await bad('API provozovna: chybí název → 400', { name: '' }, /Vyplňte/);

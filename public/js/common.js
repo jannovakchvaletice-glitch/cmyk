@@ -90,10 +90,17 @@ function statusBadge(status, label) { return `<span class="badge ${STATUS_BADGE[
 
 function openDialog(title, html, { wide } = {}) {
   let d = $('#dlg');
-  if (!d) { d = document.createElement('dialog'); d.id = 'dlg'; document.body.appendChild(d); }
+  if (!d) {
+    d = document.createElement('dialog'); d.id = 'dlg'; document.body.appendChild(d);
+    // po zavření dialogu vrátit hlášky zpět do stránky, aby zůstaly viditelné
+    d.addEventListener('close', () => { const t = document.getElementById('toast'); if (t && d.contains(t)) document.body.appendChild(t); });
+  }
   if (wide) d.style.width = 'min(1100px, 96vw)'; else d.style.width = '';
+  const tc = document.getElementById('toast');
+  if (tc && d.contains(tc)) document.body.appendChild(tc); // nepřijít o hlášky při překreslení dialogu
   d.innerHTML = `<div class="dlg-head"><h3 style="margin:0">${esc(title)}</h3><div class="spacer"></div><button class="btn small" data-close>Zavřít</button></div><div class="dlg-body">${html}</div>`;
   $('[data-close]', d).onclick = () => d.close();
   if (!d.open) d.showModal();
+  if (tc && tc.childElementCount) d.appendChild(tc);
   return d;
 }

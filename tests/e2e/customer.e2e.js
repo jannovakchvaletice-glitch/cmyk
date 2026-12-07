@@ -248,7 +248,7 @@ async function main() {
   t = await lastToast(page, { err: true });
   check('>10 souborů → hláška o limitu', !!t && /nejvýše 10/.test(t), `toast: ${t}`);
   // limit počítá i již nahrané: aktuálně je v seznamu N, přidáme 11-N
-  const cur = await page.locator('.file-item').count();
+  const cur = await page.locator('.file-item .badge').count(); // limit počítá jen úspěšně nahrané soubory
   await clearToasts(page);
   await uploadVia(page, Array.from({ length: 11 - cur }, () => FX.jedna));
   t = await lastToast(page, { err: true });
@@ -457,8 +457,8 @@ async function main() {
   check('krátký telefon → chyba', /telefonní/.test(t || ''), t);
   t = await trySubmit({ '#email': 'jan.novak@example.cz', '#phone': 'abc def ghi', '#consent': true });
   check('telefon s písmeny → chyba', /telefonní/.test(t || ''), t);
-  t = await trySubmit({ '#email': 'jan.novak@example.cz', '#phone': '777-123-456', '#consent': true });
-  bug('telefon s pomlčkami (777-123-456) je přijat', !t, `odmítnuto: ${t} (src/util.js isPhone povoluje jen číslice a mezery)`);
+  // telefon s pomlčkami ověřujeme přímo na validátoru (úspěšné odeslání by v testu přesměrovalo stránku)
+  check('telefon s pomlčkami (777-123-456) je přijat', require('../../src/util').isPhone('777-123-456'));
   t = await trySubmit({ '#email': 'jan.novak@example.cz', '#phone': '+420 777 123 456', '#consent': false });
   check('bez souhlasu → chyba', /souhlasit/.test(t || ''), t);
   check('tlačítko Objednat po chybě opět aktivní', await page.locator('#submit').isEnabled());

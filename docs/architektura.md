@@ -33,3 +33,4 @@ Zaznamenává se: čas, typ aktéra (admin / printer / customer / system), ident
 6. **Fakturace** – generování PDF daňových dokladů nebo export do účetního systému.
 7. **Právní dokumenty** – obchodní podmínky, podmínky pro tiskárny, informace o zpracování osobních údajů (stránka `/podminky.html` obsahuje jen osnovu).
 8. **Geokódování adres** – v demu přes veřejný Nominatim z prohlížeče; pro produkci vlastní/placená služba (např. Mapy.cz API) s dodržením podmínek užití.
+9. **Známá omezení dema** – kontrola, že provozovna leží v ČR, je v demu obdélník souřadnic; v produkci nahradit geokódováním adresy proti RÚIAN. Kód banky se ověřuje jen kontrolním součtem čísla účtu.
