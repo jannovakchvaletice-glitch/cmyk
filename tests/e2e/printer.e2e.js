@@ -770,3 +770,506 @@ async function testPublish(page) {
   check('tiskárna je opět zveřejněna', (await c.get('/api/printer/profile')).data.status === 'active');
   await page.context().close();
 }
+
+// ---------------------------------------------------------------- v2: provoz a dostupnost
+async function testProvoz(page) {
+  const c = await owner();
+  await tab(page, 'provoz');
+  await page.waitForSelector('#opf');
+  check('provoz (UI): formulář s pozastavením, automatickým přijímáním a kapacitou',
+    !!(await page.$('#paused')) && !!(await page.$('#auto_accept')) && !!(await page.$('#daily_capacity_sheets')) && !!(await page.$('#clf')));
+
+  // automatické přijímání
+  await page.check('#auto_accept');
+  await clearToasts(page);
+  await page.click('#opf button.primary');
+  check('provoz (UI): uložení automatického přijímání → toast', /Nastavení uloženo/.test(await lastToast(page) || ''));
+  check('provoz: auto_accept=1 v profilu', (await c.get('/api/printer/profile')).data.auto_accept === 1);
+  const oa = await createOrder(NEW.id, { locationId: NEW.locB });
+  check('auto_accept: nabídka hlásí auto_accept=true', oa.offer.auto_accept === true);
+  check('auto_accept: zaplacená objednávka přejde rovnou do „Přijato – tiskne se“', (await custGet(oa)).data.status === 'accepted', (await custGet(oa)).data.status);
+  const oaH = (await c.get('/api/printer/orders/' + oa.code)).data.history || [];
+  check('auto_accept: v historii je přechod paid → accepted od „automatické přijetí“', oaH.some(h => h.action === 'order.status' && /automatické přijetí/.test(h.actor_label || '') && /"to":"accepted"/.test(h.details || '')),
+    JSON.stringify(oaH.map(h => [h.action, h.actor_label])));
+  await tab(page, 'provoz');
+  await page.uncheck('#auto_accept');
+  await page.click('#opf button.primary');
+  await page.waitForTimeout(400);
+  check('provoz: auto_accept vypnuto', (await c.get('/api/printer/profile')).data.auto_accept === 0);
+  const ob = await createOrder(NEW.id, { locationId: NEW.locB });
+  check('bez auto_accept: zaplacená objednávka zůstává „Zaplaceno“', (await custGet(ob)).data.status === 'paid');
+  NEW.paidOrder = ob;
+
+  // denní kapacita
+  await tab(page, 'provoz');
+  await page.fill('#daily_capacity_sheets', '3');
+  await page.click('#opf button.primary');
+  await page.waitForTimeout(400);
+  const prof = (await c.get('/api/printer/profile')).data;
+  check('provoz: denní kapacita 3 listy uložena', prof.daily_capacity_sheets === 3);
+  // ve frontě (paid + accepted) jsou už 4 listy → kapacita překročena
+  const capStd = (await offersFor({})).find(x => x.printer_id === NEW.id);
+  check('kapacita: plná fronta → standardní termín +24 h, capacity_full', capStd && capStd.capacity_full === true && capStd.hours === prof.standard_hours + 24,
+    JSON.stringify(capStd && [capStd.capacity_full, capStd.hours, prof.standard_hours]));
+  const capEx = (await offersFor({ speed: 'express' })).find(x => x.printer_id === NEW.id);
+  check('kapacita: plná fronta → expres se nenabízí', !capEx);
+  await tab(page, 'provoz');
+  await page.fill('#daily_capacity_sheets', '0');
+  await page.click('#opf button.primary');
+  await page.waitForTimeout(400);
+  const noCap = (await offersFor({ speed: 'express' })).find(x => x.printer_id === NEW.id);
+  check('kapacita 0 = bez omezení → expres znovu nabízen, capacity_full=false', noCap && noCap.capacity_full === false && noCap.hours === 3, JSON.stringify(noCap && [noCap.capacity_full, noCap.hours]));
+
+  // pozastavení příjmu objednávek
+  await tab(page, 'provoz');
+  await page.check('#paused');
+  await page.click('#opf button.primary');
+  await page.waitForSelector('#unpause', { timeout: 4000 }).catch(() => {});
+  check('pozastavení (UI): banner „Dočasně nepřijímáte nové objednávky“ s tlačítkem', /Dočasně nepřijímáte nové objednávky/.test(await page.textContent('#banner')) && !!(await page.$('#unpause')));
+  check('pozastavení: tiskárna není v nabídkách', !(await offersFor({})).some(x => x.printer_id === NEW.id));
+  const pubP = (await new Client().get('/api/printers/' + NEW.id)).data;
+  check('pozastavení: veřejný detail hlásí paused=true (zůstává v katalogu)', pubP.paused === true);
+  const keyP = await upload(1);
+  const ordP = await new Client().post('/api/orders', { files: [keyP], ...BASE_SPEC, location_id: NEW.locB, email: `p.${RUN}@example.com`, phone: '+420 777 123 456', consent: true, payment_method: 'card' });
+  check('pozastavení: POST /api/orders u pozastavené tiskárny → 400', ordP.status === 400 && /nepřijímá/.test(ordP.data.error || ''), JSON.stringify(ordP.data));
+  await clearToasts(page);
+  await page.click('#unpause');
+  check('pozastavení (UI): „Znovu přijímat objednávky“ → toast', /Opět přijímáte/.test(await lastToast(page) || ''));
+  await page.waitForTimeout(300);
+  check('pozastavení zrušeno: paused=0, tiskárna znovu v nabídkách', (await c.get('/api/printer/profile')).data.paused === 0 && (await offersFor({})).some(x => x.printer_id === NEW.id));
+
+  // mimořádné uzavření
+  await tab(page, 'provoz');
+  const d0 = pragueDate(0), d2 = pragueDate(2);
+  await page.fill('#c_from', d0);
+  await page.fill('#c_to', d2);
+  await page.selectOption('#c_loc', String(NEW.locB));
+  await page.fill('#c_note', 'QA dovolená <img src=x onerror="window.__xss=4">');
+  await clearToasts(page);
+  await page.click('#clf button');
+  check('uzavření (UI): uloženo', /Uzavření uloženo/.test(await lastToast(page) || ''));
+  await page.waitForTimeout(400);
+  const cl = (await c.get('/api/printer/closures')).data.find(x => x.date_from === d0 && x.date_to === d2);
+  check('uzavření: API – datum od/do, provozovna B', cl && cl.location_id === NEW.locB, JSON.stringify(cl));
+  const ptxt = await text(page);
+  check('uzavření (UI): v tabulce „právě teď“, poznámka escapována (bez XSS)', /právě teď/.test(ptxt) && ptxt.includes('<img src=x') && (await page.evaluate(() => window.__xss)) === undefined);
+  const pubC = (await new Client().get('/api/printers/' + NEW.id)).data;
+  check('uzavření: veřejný detail tiskárny obsahuje uzavření', (pubC.closures || []).some(x => x.date_from === d0 && x.date_to === d2 && x.location_id === NEW.locB));
+  const offC = (await offersFor({})).find(x => x.printer_id === NEW.id && x.location_id === NEW.locB);
+  const readyDay = offC && offC.ready_at && new Date(offC.ready_at).toLocaleDateString('sv-SE', { timeZone: 'Europe/Prague' });
+  check('uzavření: termín vyhotovení se posune za konec uzavření', !!readyDay && readyDay > d2, `${readyDay} vs ${d2}`);
+  const badC = [
+    ['do před od', { date_from: d2, date_to: d0 }], ['neplatné datum', { date_from: '2026-13-40', date_to: '2026-13-41' }],
+    ['chybí datum', { date_from: '', date_to: d2 }], ['cizí provozovna', { date_from: d0, date_to: d2, location_id: 1 }]];
+  for (const [label, body] of badC) {
+    const r = await c.post('/api/printer/closures', body);
+    if (r.status === 200) await c.del('/api/printer/closures/' + r.data.id);
+    check(`API uzavření: ${label} → 400`, r.status === 400, `${r.status} ${JSON.stringify(r.data)}`);
+  }
+  const t2 = await new Client().login('tiskarna2@demo.cmyk.cz', 'demo1234');
+  check('API uzavření: cizí tiskárna nemůže smazat → 404', (await t2.del('/api/printer/closures/' + cl.id)).status === 404);
+  check('API uzavření: cizí tiskárna jej nevidí', !(await t2.get('/api/printer/closures')).data.some(x => x.id === cl.id));
+  page._dialogAnswers.push(true);
+  await clearToasts(page);
+  await page.click(`[data-delc="${cl.id}"]`);
+  check('uzavření (UI): smazání → „Smazáno.“', /Smazáno/.test(await lastToast(page) || ''));
+  check('uzavření: po smazání není v API', !(await c.get('/api/printer/closures')).data.some(x => x.id === cl.id));
+}
+
+// ---------------------------------------------------------------- v2: konto tiskárny (provize, brána, QR dluh)
+async function testLedger(page) {
+  const c = await owner();
+  const acc0 = (await c.get('/api/printer/account')).data;
+  check('konto: po samých platbách kartou je zůstatek 0 (provize stržena bránou)', acc0.balance === 0, JSON.stringify(acc0.entries && acc0.entries.slice(0, 6)));
+  check('konto: limit dluhu 1000 Kč, práh vyúčtování 300 Kč, VS předplatného 9 + ID', acc0.credit_limit === 1000 && acc0.settlement_threshold === 300 && acc0.topup && acc0.topup.vs === '9' + String(NEW.id).padStart(9, '0') && !!acc0.topup.iban,
+    JSON.stringify([acc0.credit_limit, acc0.settlement_threshold, acc0.topup]));
+  const o0 = (await c.get('/api/printer/orders/' + NEW.order.code)).data;
+  check('karta bez dluhu (příklad A): provize 10 %, brána strhne jen provizi, zbytek tiskárně',
+    o0.commission_amount === round2(o0.total * 0.1) && o0.withheld_amount === o0.commission_amount && o0.payout_amount === round2(o0.total - o0.commission_amount),
+    JSON.stringify([o0.total, o0.commission_amount, o0.withheld_amount, o0.payout_amount]));
+  const e0 = acc0.entries.filter(e => e.order_code === NEW.order.code);
+  check('konto: zápisy objednávky kartou = provize (−) a strženo bránou (+)', e0.some(e => e.type === 'commission' && e.amount === -o0.commission_amount)
+    && e0.some(e => e.type === 'split_withheld' && e.amount === o0.commission_amount && /Strženo platební bránou/.test(e.label)), JSON.stringify(e0));
+
+  // QR platba – provize zůstává jako dluh
+  const q1 = await createOrder(NEW.id, { method: 'qr', transfer: true, locationId: NEW.locB });
+  const q1o = (await c.get('/api/printer/orders/' + q1.code)).data;
+  check('QR objednávka: zaplacena převodem, nic nestrženo, celá částka tiskárně', q1o.status === 'paid' && q1o.payment_method === 'qr' && q1o.withheld_amount === 0 && q1o.payout_amount === q1o.total,
+    JSON.stringify([q1o.status, q1o.payment_method, q1o.withheld_amount, q1o.payout_amount]));
+  const acc1 = (await c.get('/api/printer/account')).data;
+  check('konto po QR objednávce: zůstatek = −provize (dluh)', acc1.balance === -q1o.commission_amount, `${acc1.balance} vs −${q1o.commission_amount}`);
+  check('konto po QR objednávce: jen zápis provize, žádné stržení', acc1.entries.filter(e => e.order_code === q1.code).map(e => e.type).join() === 'commission');
+  check('profil: balance odpovídá kontu', (await c.get('/api/printer/profile')).data.balance === acc1.balance);
+
+  // karta: brána strhne provizi + starší dluh (příklad B)
+  const k1 = await createOrder(NEW.id, { locationId: NEW.locB });
+  const k1o = (await c.get('/api/printer/orders/' + k1.code)).data;
+  check('karta se starším dluhem: strženo = provize + dluh z QR, zbytek tiskárně',
+    k1o.withheld_amount === round2(k1o.commission_amount + q1o.commission_amount) && k1o.payout_amount === round2(k1o.total - k1o.withheld_amount),
+    JSON.stringify([k1o.total, k1o.commission_amount, k1o.withheld_amount, k1o.payout_amount]));
+  check('konto po platbě kartou: zůstatek opět 0', (await c.get('/api/printer/account')).data.balance === 0);
+  NEW.k1 = k1;
+  // UI – detail objednávky vysvětluje stržení
+  await tab(page, 'orders');
+  await page.click('[data-scope="all"]');
+  await page.waitForSelector(`tr[data-code="${k1.code}"]`, { timeout: 5000 });
+  await page.click(`tr[data-code="${k1.code}"]`);
+  await page.waitForSelector('#dlg[open] .dlg-body');
+  const dk = await text(page, '#dlg');
+  check('detail (UI): „brána strhla … (provize této objednávky a starší dluh z konta)“ a vyplacená částka',
+    dk.includes('strhla ' + norm(money(k1o.withheld_amount))) && /a starší dluh z konta/.test(dk) && dk.includes(norm(money(k1o.payout_amount))), dk.slice(dk.indexOf('Platba a výplata'), dk.indexOf('Platba a výplata') + 300));
+  check('detail (UI): rozpis ceny s provizí CMYK.cz (10 %)', /Provize CMYK\.cz \(10 %\)/.test(dk) && /Doplatek do minimální ceny objednávky/.test(dk));
+  await closeDlg(page);
+  await page.click(`tr[data-code="${q1.code}"]`);
+  await page.waitForSelector('#dlg[open] .dlg-body');
+  check('detail QR (UI): „Celá částka přišla přímo na váš účet … zůstává na kontě jako dluh“', /Celá částka přišla přímo na váš účet/.test(await text(page, '#dlg')) && /zůstává na kontě jako dluh/.test(await text(page, '#dlg')));
+  await closeDlg(page);
+
+  // storno zaplacené objednávky kartou – vrácení provize i strženého
+  const k2 = await createOrder(NEW.id, { locationId: NEW.locB });
+  const cn = await c.post(`/api/printer/orders/${k2.code}/action`, { action: 'cancel', reason: 'QA storno' });
+  const accS = (await c.get('/api/printer/account')).data;
+  const eS = accS.entries.filter(e => e.order_code === k2.code).map(e => `${e.type}:${e.amount}`).sort();
+  check('storno platby kartou: vrácení provize (+) a vrácení strženého zákazníkovi (−), zůstatek 0',
+    cn.status === 200 && accS.balance === 0 && eS.includes('commission_reversal:3') && eS.includes('split_refund:-3') && eS.includes('commission:-3') && eS.includes('split_withheld:3'), JSON.stringify([cn.data, accS.balance, eS]));
+
+  // QR potvrzená tiskárnou → dluh zůstává (podklad pro vyúčtování pod prahem)
+  const q2 = await createOrder(NEW.id, { method: 'qr', locationId: NEW.locB });
+  const cardConfirm = await createOrder(NEW.id, { method: 'card', pay: false, locationId: NEW.locB });
+  const ccr = await c.post(`/api/printer/orders/${cardConfirm.code}/action`, { action: 'confirm_payment' });
+  check('confirm_payment u nezaplacené objednávky KARTOU → 409', ccr.status === 409, JSON.stringify(ccr.data));
+  await c.post(`/api/printer/orders/${cardConfirm.code}/action`, { action: 'cancel', reason: 'QA úklid' });
+  const conf = await c.post(`/api/printer/orders/${q2.code}/action`, { action: 'confirm_payment' });
+  const q2o = (await c.get('/api/printer/orders/' + q2.code)).data;
+  const acc2 = (await c.get('/api/printer/account')).data;
+  check('QR potvrzená tiskárnou: stav Zaplaceno, dluh = provize', conf.status === 200 && q2o.status === 'paid' && acc2.balance === -q2o.commission_amount, JSON.stringify([conf.data, acc2.balance]));
+  NEW.debt = -acc2.balance;
+
+  // UI – konto
+  await tab(page, 'account');
+  await page.waitForSelector('.balance-big', { timeout: 5000 }).catch(() => {});
+  const at = await text(page);
+  check('konto (UI): zůstatek se znaménkem a „Dluh vůči CMYK.cz – pod prahem vyúčtování“',
+    norm(await page.textContent('.balance-big').catch(() => '')).includes(norm(money(acc2.balance))) && /Dluh vůči CMYK\.cz/.test(at) && /pod prahem vyúčtování/.test(at),
+    norm(await page.textContent('.balance-big').catch(() => '')));
+  check('konto (UI): limit dluhu 1 000 Kč a práh 300 Kč', at.includes(norm(money(1000))) && at.includes(norm(money(300))));
+  check('konto (UI): pohyby obsahují provize, stržení bránou, vrácení i odkazy na objednávky',
+    /Provize z objednávky/.test(at) && /Strženo platební bránou z platby kartou/.test(at) && /Vrácení provize/.test(at) && !!(await page.$(`#content [data-open="${q2.code}"]`)));
+  check('konto (UI): „Tento měsíc“ – změna zůstatku za měsíc', /Změna zůstatku za měsíc/.test(at));
+  const qrImg = await page.$eval('#tuQr', i => i.getAttribute('src')).catch(() => '');
+  check('konto (UI): QR pro předplacení s částkou', /topup-qr\.png\?amount=\d+/.test(qrImg), qrImg);
+  await page.click(`#content [data-open="${q2.code}"]`);
+  await page.waitForSelector('#dlg[open] .dlg-body', { timeout: 4000 }).catch(() => {});
+  check('konto (UI): klik na kód objednávky otevře detail', (await text(page, '#dlg')).includes(q2.code));
+  await closeDlg(page);
+}
+
+// ---------------------------------------------------------------- v2: měsíční vyúčtování (pod prahem)
+async function testStatements(page) {
+  const c = await owner();
+  const admin = await new Client().login(ADMIN.email, ADMIN.password);
+  const period = new Date().toISOString().slice(0, 7);
+  const acc = (await c.get('/api/printer/account')).data;
+  const sum = types => round2(acc.entries.filter(e => types.includes(e.type)).reduce((a, e) => a + e.amount, 0));
+  const noForce = await admin.post('/api/admin/invoices', { printer_id: NEW.id, period });
+  check('vyúčtování: běžící měsíc bez force → 400', noForce.status === 400);
+  const r = await admin.post('/api/admin/invoices', { printer_id: NEW.id, period, force: true });
+  const inv = r.data;
+  check('vyúčtování: dluh pod prahem 300 Kč → stav settled, nic k úhradě, zůstatek po < 0', r.status === 200 && inv.status === 'settled' && inv.amount_due === 0 && inv.balance_after === acc.balance && acc.balance < 0,
+    JSON.stringify(inv).slice(0, 300));
+  check('vyúčtování: provize a stržené částky odpovídají kontu', inv.commission_amount === -sum(['commission', 'commission_reversal']) && inv.withheld_amount === sum(['split_withheld', 'split_refund']),
+    JSON.stringify([inv.commission_amount, -sum(['commission', 'commission_reversal']), inv.withheld_amount, sum(['split_withheld', 'split_refund'])]));
+  const mine = (await c.get('/api/printer/invoices')).data;
+  check('tiskárna vidí své vyúčtování (GET /invoices)', Array.isArray(mine) && mine.some(i => i.id === inv.id && i.status === 'settled' && i.balance_after < 0));
+  const t2 = await new Client().login('tiskarna2@demo.cmyk.cz', 'demo1234');
+  check('cizí tiskárna vyúčtování nevidí', !(await t2.get('/api/printer/invoices')).data.some(i => i.id === inv.id));
+  await tab(page, 'profile'); await tab(page, 'account');
+  await page.waitForSelector('.balance-big', { timeout: 5000 }).catch(() => {});
+  const at = await text(page);
+  check('konto (UI): vyúčtování s dluhem pod prahem → „pod prahem – převedeno do dalšího měsíce“', at.includes(inv.number) && /pod prahem – převedeno do dalšího měsíce/.test(at), at.slice(at.indexOf('Měsíční vyúčtování'), at.indexOf('Měsíční vyúčtování') + 400));
+  check('konto (UI): pohyby zahrnuté do vyúčtování mají štítek „vyúčtováno“', /vyúčtováno/.test(at));
+  check('konto (UI): žádná výzva k úhradě', !/Úhradu pošlete na účet/.test(at));
+  NEW.invoice = inv;
+}
+
+// ---------------------------------------------------------------- v2: propagace + předplacení kreditu
+async function testBoostsAndTopup(page) {
+  const c = await owner();
+  const b0 = (await c.get('/api/printer/boosts')).data;
+  check('propagace: ceny TOP 490 / zvýraznění 190 Kč, 30 dní, limit dluhu 1000', b0.prices && b0.prices.top === 490 && b0.prices.highlight === 190 && b0.days === 30 && b0.credit_limit === 1000, JSON.stringify(b0.prices));
+  check('propagace: města jen s aktivní provozovnou (Brno, 0/2 obsazeno)', b0.cities.length === 1 && b0.cities[0].city === 'Brno' && b0.cities[0].taken === 0 && b0.cities[0].slots === 2, JSON.stringify(b0.cities));
+  const start = b0.balance;
+  await tab(page, 'boosts');
+  await page.waitForSelector('#buyHl', { timeout: 5000 });
+  check('propagace (UI): zůstatek a „Můžete utratit“', (await text(page)).includes(norm(money(start))) && (await text(page)).includes(norm(money(1000 + start))));
+  await page.selectOption('#topCity', 'Brno');
+  await page.click('#buyTop');
+  await page.waitForSelector('#dlg[open] #buyOk');
+  const dt1 = await text(page, '#dlg');
+  check('propagace (UI): potvrzení s cenou, zůstatkem po nákupu a označením „Propagováno“', dt1.includes('TOP pozici ve městě Brno') && dt1.includes(norm(money(start - 490))) && /Propagováno/.test(dt1));
+  await clearToasts(page);
+  await page.click('#buyOk');
+  check('propagace (UI): TOP Brno zakoupena', /Propagace zakoupena/.test(await lastToast(page) || ''));
+  const b1 = (await c.get('/api/printer/boosts')).data;
+  check('propagace: TOP Brno aktivní, zůstatek −490, zápis na kontě', b1.balance === round2(start - 490) && b1.boosts.some(x => x.plan === 'top' && x.city === 'Brno' && x.status === 'active')
+    && (await c.get('/api/printer/account')).data.entries.some(e => e.type === 'boost' && e.amount === -490), JSON.stringify([b1.balance, b1.boosts]));
+  const offB = (await offersFor({})).find(x => x.printer_id === NEW.id);
+  check('propagace: nabídka v Brně má promoted=true', offB && offB.promoted === true);
+  const dupTop = await c.post('/api/printer/boosts', { plan: 'top', city: 'brno' });
+  check('propagace: druhá TOP pozice ve stejném městě → 409', dupTop.status === 409, JSON.stringify(dupTop.data));
+  await page.waitForTimeout(300);
+  check('propagace (UI): Brno v nabídce měst jako „již máte“', /Brno – již máte/.test(await text(page)));
+  await page.click('#buyHl');
+  await page.waitForSelector('#dlg[open] #buyOk');
+  await clearToasts(page);
+  await page.click('#buyOk');
+  check('propagace (UI): zvýraznění zakoupeno', /Propagace zakoupena/.test(await lastToast(page) || ''));
+  const b2 = (await c.get('/api/printer/boosts')).data;
+  check('propagace: zvýraznění −190', b2.balance === round2(start - 680), String(b2.balance));
+  check('propagace: nabídky mají highlighted=true', ((await offersFor({})).find(x => x.printer_id === NEW.id) || {}).highlighted === true);
+  check('propagace: druhé zvýraznění → 409', (await c.post('/api/printer/boosts', { plan: 'highlight' })).status === 409);
+  check('propagace: neplatný typ → 400', (await c.post('/api/printer/boosts', { plan: 'gold' })).status === 400);
+  check('propagace: TOP ve městě bez provozovny (Plzeň) → 400', (await c.post('/api/printer/boosts', { plan: 'top', city: 'Plzeň' })).status === 400);
+
+  // nová provozovna v Olomouci → TOP by překročila limit dluhu
+  const lo = await c.post('/api/printer/locations', { name: 'QA Olomouc', street: 'Horní náměstí 1', city: 'Olomouc', lat: 49.5938, lng: 17.2509, hours: { 1: '08:00-17:00' } });
+  NEW.locO = lo.data.id;
+  await tab(page, 'account'); await tab(page, 'boosts');
+  await page.waitForSelector('#topCity');
+  await page.selectOption('#topCity', 'Olomouc');
+  await page.click('#buyTop');
+  await page.waitForSelector('#dlg[open] #buyOk');
+  check('propagace (UI): upozornění „Překročili byste limit dluhu“', /Překročili byste limit dluhu/.test(await text(page, '#dlg')));
+  await clearToasts(page);
+  await page.click('#buyOk');
+  const limErr = await lastToast(page, { err: true });
+  check('propagace (UI): nákup nad limit dluhu → chyba „není dostatek prostředků“', /není dostatek prostředků/.test(limErr || ''), limErr);
+  await closeDlg(page);
+  const lim = await c.post('/api/printer/boosts', { plan: 'top', city: 'Olomouc' });
+  check('API propagace: nad limit dluhu → 402', lim.status === 402, JSON.stringify(lim.data));
+  check('propagace: zamítnutý nákup nemění zůstatek', (await c.get('/api/printer/account')).data.balance === round2(start - 680));
+
+  // předplacení kreditu
+  const qr = await c.raw('/api/printer/account/topup-qr.png?amount=500');
+  check('předplatné: topup-qr.png → PNG', qr.status === 200 && /image\/png/.test(qr.headers.get('content-type') || '') && isPng(qr.buf), `${qr.status} ${qr.headers.get('content-type')}`);
+  for (const v of [50, 200000, 'abc']) {
+    const r = await c.post('/api/printer/account/topup-simulate', { amount: v });
+    check(`předplatné: simulace částky ${v} → 400`, r.status === 400);
+  }
+  await tab(page, 'account');
+  await page.waitForSelector('#tuAmount');
+  await page.fill('#tuAmount', '500');
+  await page.waitForFunction(() => /amount=500$/.test(document.querySelector('#tuQr').getAttribute('src')), null, { timeout: 3000 }).catch(() => {});
+  check('předplatné (UI): QR se přepočítá na zadanou částku', /amount=500$/.test(await page.$eval('#tuQr', i => i.getAttribute('src'))));
+  check('předplatné (UI): QR obrázek se načte', await page.$eval('#tuQr', i => i.complete && i.naturalWidth > 0).catch(() => false));
+  page._dialogAnswers.push(true);
+  await clearToasts(page);
+  await page.click('#tuSim');
+  const tt = await lastToast(page);
+  check('předplatné (UI): DEMO připsání 500 Kč → toast se zůstatkem', /Připsáno 500,00/.test(norm(tt)) && norm(tt).includes(norm(money(start - 180))), tt);
+  const accT = (await c.get('/api/printer/account')).data;
+  check('předplatné: zůstatek +500, zápis „Předplacení kreditu“ s VS', accT.balance === round2(start - 180) && accT.entries.some(e => e.type === 'topup' && e.amount === 500 && e.ref === 'VS ' + accT.topup.vs));
+  const ok = await c.post('/api/printer/boosts', { plan: 'top', city: 'Olomouc' });
+  check('propagace: po předplacení lze TOP Olomouc koupit', ok.status === 200 && ok.data.balance === round2(start - 670), JSON.stringify(ok.data));
+}
+
+// ---------------------------------------------------------------- v2: akce a slevy
+async function testPromotions(page) {
+  const c = await owner();
+  await tab(page, 'promos');
+  await page.click('#addPromo');
+  await page.waitForSelector('#dlg[open] #pmf');
+  await page.fill('#pm_name', 'QA Sleva 10 % <img src=x onerror="window.__xss=5">');
+  await page.fill('#pm_value', '10');
+  await page.selectOption('#pm_kind', 'percent');
+  await clearToasts(page);
+  await page.click('#pmf button.primary');
+  check('akce (UI): uložena', /Akce uložena/.test(await lastToast(page) || ''));
+  await page.waitForTimeout(400);
+  const list = (await c.get('/api/printer/promotions')).data;
+  const auto = list.find(p => p.name.startsWith('QA Sleva 10 %'));
+  check('akce: API – 10 %, bez kódu, aktivní', auto && auto.kind === 'percent' && auto.value === 10 && auto.code === null && auto.active === 1, JSON.stringify(auto));
+  const pt = await text(page);
+  check('akce (UI): v tabulce „automaticky“, stav aktivní, název escapován', /automaticky/.test(pt) && pt.includes('<img src=x') && (await page.evaluate(() => window.__xss)) === undefined);
+  const oa = (await offersFor({})).find(x => x.printer_id === NEW.id);
+  check('akce: automatická sleva 10 % z 30 Kč → 27 Kč, provize ze zlevněné ceny 2,70', oa && oa.discount_printer === 3 && oa.total === 27 && oa.commission_amount === 2.7, JSON.stringify(oa && [oa.discount_printer, oa.total, oa.commission_amount]));
+  const pubP = (await new Client().get('/api/printers/' + NEW.id)).data;
+  check('akce: zveřejněna v detailu tiskárny', (pubP.promotions || []).some(p => /QA Sleva 10 %/.test(p.name || p.label || JSON.stringify(p))), JSON.stringify(pubP.promotions).slice(0, 200));
+  // deaktivace přes UI
+  await page.click(`[data-toggle="${auto.id}"]`);
+  await page.waitForTimeout(500);
+  check('akce (UI): deaktivace', (await c.get('/api/printer/promotions')).data.find(p => p.id === auto.id).active === 0);
+  check('akce: neaktivní akce se neuplatní', ((await offersFor({})).find(x => x.printer_id === NEW.id) || {}).discount_printer === 0);
+
+  // akce s kódem
+  const code = ('QA' + RUN).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const pc = await c.post('/api/printer/promotions', { name: 'QA kód −5 Kč', kind: 'fixed', value: '5', code: code.toLowerCase(), min_total: 20 });
+  check('akce s kódem: vytvořena (kód převeden na velká písmena)', pc.status === 200 && (await c.get('/api/printer/promotions')).data.some(p => p.id === pc.data.id && p.code === code), JSON.stringify(pc.data));
+  const noCoupon = (await offersFor({})).find(x => x.printer_id === NEW.id);
+  check('akce s kódem: bez kódu se neuplatní', noCoupon && noCoupon.discount_printer === 0);
+  const withCoupon = (await offersFor({}, { coupon: code })).find(x => x.printer_id === NEW.id);
+  check('akce s kódem: s kódem −5 Kč (30 → 25)', withCoupon && withCoupon.discount_printer === 5 && withCoupon.total === 25, JSON.stringify(withCoupon && [withCoupon.discount_printer, withCoupon.total]));
+  const used = await createOrder(NEW.id, { locationId: NEW.locB, coupon: code });
+  check('akce s kódem: objednávka 25 Kč, použito 1×', used.total === 25 && (await c.get('/api/printer/promotions')).data.find(p => p.id === pc.data.id).used_count === 1);
+  // validace
+  const bad = async (label, body, status = 400) => {
+    const r = await c.post('/api/printer/promotions', { name: 'QA V', kind: 'percent', value: 5, ...body });
+    if (r.status === 200) await c.del('/api/printer/promotions/' + r.data.id);
+    check(`API akce: ${label} → ${status}`, r.status === status, `${r.status} ${JSON.stringify(r.data)}`);
+  };
+  await bad('chybí název', { name: '' });
+  await bad('sleva 95 %', { value: 95 });
+  await bad('sleva 0', { value: 0 });
+  await bad('kód s diakritikou „SLEVAČ“', { code: 'SLEVAČ' });
+  await bad('kód kratší než 3 znaky', { code: 'AB' });
+  await bad('jen hodina od bez do', { hour_from: 8 });
+  await bad('hodiny 10–8', { hour_from: 10, hour_to: 8 });
+  await bad('platnost do před od', { valid_from: '2026-12-20', valid_to: '2026-12-10' });
+  await bad('max. použití 0', { max_uses: 0 });
+  await bad('kód již existuje (BRNO50 jiné tiskárny)', { code: 'BRNO50' }, 409);
+  const t2 = await new Client().login('tiskarna2@demo.cmyk.cz', 'demo1234');
+  check('API akce: cizí tiskárna nemůže upravit → 404', (await t2.put('/api/printer/promotions/' + pc.data.id, { active: false })).status === 404);
+  check('API akce: cizí tiskárna nemůže smazat → 404', (await t2.del('/api/printer/promotions/' + pc.data.id)).status === 404);
+  const upd = await c.put('/api/printer/promotions/' + pc.data.id, { value: 7, weekdays: [1, 2, 3], hour_from: 0, hour_to: 24 });
+  const pAfter = (await c.get('/api/printer/promotions')).data.find(p => p.id === pc.data.id);
+  check('API akce: úprava hodnoty, dnů v týdnu a hodin', upd.status === 200 && pAfter.value === 7 && pAfter.weekdays === '1,2,3' && pAfter.hour_from === 0 && pAfter.hour_to === 24 && pAfter.code === code, JSON.stringify(pAfter));
+  // smazání: použitá → deaktivace, nepoužitá → smazání (UI)
+  const dUsed = await c.del('/api/printer/promotions/' + pc.data.id);
+  check('API akce: smazání použité akce → deaktivace', dUsed.status === 200 && dUsed.data.deactivated === true && (await c.get('/api/printer/promotions')).data.find(p => p.id === pc.data.id).active === 0);
+  await tab(page, 'promos');
+  page._dialogAnswers.push(true);
+  await clearToasts(page);
+  await page.click(`[data-del="${auto.id}"]`);
+  check('akce (UI): smazání nepoužité akce → „Akce smazána.“', /Akce smazána/.test(await lastToast(page) || ''));
+  check('akce: nepoužitá akce zmizela z API', !(await c.get('/api/printer/promotions')).data.some(p => p.id === auto.id));
+}
+
+// ---------------------------------------------------------------- v2: hodnocení
+async function testReviews(page) {
+  const c = await owner();
+  const k1 = NEW.k1;
+  for (const a of ['accept', 'ready', 'picked_up']) await c.post(`/api/printer/orders/${k1.code}/action`, { action: a });
+  const rv = await new Client().post(`/api/orders/${k1.code}/review`, { t: k1.token, stars: 2, comment: 'Pomalé <img src=x onerror="window.__xss=6">' });
+  check('hodnocení: zákazník ohodnotil po vyzvednutí', rv.status === 200, JSON.stringify(rv.data));
+  const mine = (await c.get('/api/printer/reviews')).data;
+  const r = mine.find(x => x.order_code === k1.code);
+  check('hodnocení: tiskárna je vidí v GET /reviews', !!r && r.stars === 2);
+  await tab(page, 'reviews');
+  await page.waitForSelector(`[data-rid="${r.id}"]`);
+  const rt = await text(page);
+  check('hodnocení (UI): komentář escapován (bez XSS)', rt.includes('Pomalé <img src=x') && (await page.evaluate(() => window.__xss)) === undefined);
+  await page.click(`[data-rid="${r.id}"] summary`);
+  await page.fill(`[data-rid="${r.id}"] [data-reply]`, 'Omlouváme se, <b>zlepšíme se</b>.');
+  await clearToasts(page);
+  await page.click(`[data-rid="${r.id}"] [data-save]`);
+  check('hodnocení (UI): odpověď uložena', /Odpověď uložena/.test(await lastToast(page) || ''));
+  await page.waitForTimeout(400);
+  const pubR = (await new Client().get(`/api/printers/${NEW.id}/reviews`)).data;
+  check('hodnocení: odpověď je veřejně u hodnocení', Array.isArray(pubR) && pubR.some(x => x.reply === 'Omlouváme se, <b>zlepšíme se</b>.'), JSON.stringify(pubR).slice(0, 300));
+  check('hodnocení (UI): odpověď zobrazena escapovaně', (await text(page)).includes('Odpověď tiskárny') && (await text(page)).includes('<b>zlepšíme se</b>'));
+  const t2 = await new Client().login('tiskarna2@demo.cmyk.cz', 'demo1234');
+  check('API hodnocení: cizí tiskárna nemůže odpovědět → 404', (await t2.post(`/api/printer/reviews/${r.id}/reply`, { reply: 'x' })).status === 404);
+  check('API hodnocení: cizí tiskárna nemůže nahlásit → 404', (await t2.post(`/api/printer/reviews/${r.id}/report`, { reason: 'x' })).status === 404);
+  check('API hodnocení: nahlášení bez důvodu → 400', (await c.post(`/api/printer/reviews/${r.id}/report`, { reason: '  ' })).status === 400);
+  // nahlášení přes UI
+  await page.click(`[data-rid="${r.id}"] [data-report]`);
+  await page.waitForSelector('#dlg[open] #repReason');
+  await page.fill('#repReason', 'Zákazník zakázku převzal bez výhrad, hodnocení je nepravdivé.');
+  await clearToasts(page);
+  await page.click('#repf button');
+  check('hodnocení (UI): nahlášeno provozovateli', /nahlášeno/.test(await lastToast(page) || ''));
+  await page.waitForTimeout(400);
+  const r2 = (await c.get('/api/printer/reviews')).data.find(x => x.id === r.id);
+  check('hodnocení: reported=1 s důvodem, tlačítko Nahlásit zmizí', r2.reported === 1 && /nepravdivé/.test(r2.report_reason) && !(await page.$(`[data-rid="${r.id}"] [data-report]`)) && /nahlášeno/.test(await text(page)));
+  const admin = await new Client().login(ADMIN.email, ADMIN.password);
+  const ar = (await admin.get('/api/admin/reviews?filter=reported')).data;
+  check('hodnocení: provozovatel vidí nahlášené hodnocení', JSON.stringify(ar).includes(String(r.id)) && /nepravdivé/.test(JSON.stringify(ar)));
+  // smazání odpovědi
+  await page.click(`[data-rid="${r.id}"] summary`);
+  page._dialogAnswers.push(true);
+  await clearToasts(page);
+  await page.click(`[data-rid="${r.id}"] [data-delreply]`);
+  check('hodnocení (UI): odpověď smazána', /Odpověď smazána/.test(await lastToast(page) || ''));
+  check('hodnocení: odpověď odstraněna', (await c.get('/api/printer/reviews')).data.find(x => x.id === r.id).reply === null);
+  NEW.review = r;
+}
+
+// ---------------------------------------------------------------- v2: uživatelé a obsluha (staff)
+async function testUsers(page) {
+  const c = await owner();
+  const STAFF = { email: `qa.obsluha.${RUN}@example.com`, password: 'Obsluha-QA-1' };
+  await tab(page, 'users');
+  await page.waitForSelector('#uf');
+  check('uživatelé (UI): vlastník je v seznamu s označením „vy“', (await text(page)).includes(NEW.email) && /vy/.test(await text(page)));
+  await page.fill('#u_name', 'QA Obsluha');
+  await page.fill('#u_email', STAFF.email);
+  await page.fill('#u_pw', STAFF.password);
+  await page.selectOption('#u_role', 'staff');
+  await clearToasts(page);
+  await page.click('#uf button.primary');
+  check('uživatelé (UI): obsluha vytvořena', /Uživatel vytvořen/.test(await lastToast(page) || ''));
+  await page.waitForTimeout(400);
+  const users = (await c.get('/api/printer/users')).data;
+  const su = users.find(u => u.email === STAFF.email);
+  check('uživatelé: API – role staff, aktivní', su && su.printer_role === 'staff' && su.active === 1, JSON.stringify(su));
+  check('uživatelé: duplicitní e-mail → 409', (await c.post('/api/printer/users', { email: STAFF.email, password: 'Heslo12345' })).status === 409);
+  check('uživatelé: krátké heslo → 400', (await c.post('/api/printer/users', { email: 'x.' + STAFF.email, password: 'kratke' })).status === 400);
+  check('uživatelé: neplatný e-mail → 400', (await c.post('/api/printer/users', { email: 'x@', password: 'Heslo12345' })).status === 400);
+  const meId = users.find(u => u.email === NEW.email).id;
+  check('uživatelé: vlastník nemůže zablokovat sám sebe → 400', (await c.put('/api/printer/users/' + meId, { active: false })).status === 400);
+  check('uživatelé: vlastník si nemůže odebrat roli vlastníka → 400', (await c.put('/api/printer/users/' + meId, { printer_role: 'staff' })).status === 400);
+  const t2 = await new Client().login('tiskarna2@demo.cmyk.cz', 'demo1234');
+  check('uživatelé: cizí tiskárna nemůže měnit mého uživatele → 404', (await t2.put('/api/printer/users/' + su.id, { active: false })).status === 404);
+  check('uživatelé: cizí tiskárna jej nevidí', !(await t2.get('/api/printer/users')).data.some(u => u.id === su.id));
+
+  const s = await new Client().login(STAFF.email, STAFF.password);
+  const sp = (await s.get('/api/printer/profile')).data;
+  check('obsluha: profil s my_role=staff a stejnou tiskárnou', sp.my_role === 'staff' && sp.id === NEW.id);
+  const forbidden = [
+    ['PUT', '/api/printer/profile', { phone: '+420 600 000 000' }], ['POST', '/api/printer/publish', {}], ['POST', '/api/printer/unpublish', {}],
+    ['POST', '/api/printer/locations', { name: 'X', street: 'X', city: 'Praha' }], ['PUT', '/api/printer/prices', { items: [] }],
+    ['POST', '/api/printer/closures', { date_from: pragueDate(5), date_to: pragueDate(6) }], ['POST', '/api/printer/promotions', { name: 'X', value: 5 }],
+    ['POST', '/api/printer/boosts', { plan: 'highlight' }], ['GET', '/api/printer/account'], ['GET', '/api/printer/account/topup-qr.png?amount=500'],
+    ['POST', '/api/printer/account/topup-simulate', { amount: 1000 }], ['GET', '/api/printer/invoices'], ['GET', '/api/printer/users'],
+    ['POST', '/api/printer/users', { email: 'y.' + STAFF.email, password: 'Heslo12345', printer_role: 'owner' }], ['PUT', `/api/printer/users/${meId}`, { active: false }],
+    ['POST', `/api/printer/reviews/${NEW.review ? NEW.review.id : 0}/reply`, { reply: 'x' }],
+    ['GET', '/api/printer/boosts'],
+  ];
+  for (const [m, u, b] of forbidden) {
+    const r = await s.req(m, u, b);
+    check(`obsluha: ${m} ${u.replace(/\?.*/, '')} → 403`, r.status === 403, `${r.status} ${JSON.stringify(r.data).slice(0, 120)}`);
+  }
+  const accAfter = (await c.get('/api/printer/account')).data.balance;
+  check('obsluha: nic z finančních akcí neproběhlo (zůstatek beze změny)', accAfter === (await c.get('/api/printer/profile')).data.balance);
+  // obsluha smí zpracovávat zakázky
+  check('obsluha: GET /orders?scope=board → 200', (await s.get('/api/printer/orders?scope=board')).status === 200);
+  const pa = NEW.paidOrder;
+  const acc = await s.post(`/api/printer/orders/${pa.code}/action`, { action: 'accept' });
+  check('obsluha: přijetí objednávky → 200', acc.status === 200 && acc.data.status === 'accepted', JSON.stringify(acc.data));
+  check('obsluha: zpráva zákazníkovi → 200', (await s.post(`/api/printer/orders/${pa.code}/messages`, { body: 'Dobrý den, tiskneme.' })).status === 200);
+  check('obsluha: štítek → 200', (await s.get(`/api/printer/orders/${pa.code}/label`)).status === 200);
+  check('obsluha: párování výpisu → 200', (await s.post('/api/printer/bank-import', { csv: '2026-12-07;10,00;1999999999;X' })).status === 200);
+  check('obsluha: statistiky → 200', (await s.get('/api/printer/stats/detail')).status === 200);
+  // UI obsluhy
+  const sPage = await newPage();
+  await loginUi(sPage, STAFF.email, STAFF.password);
+  const tabs = await sPage.$$eval('#nav button[data-tab]', bs => bs.map(b => b.dataset.tab));
+  check('obsluha (UI): navigace jen Nástěnka, Seznam, Platby, Statistiky, Hodnocení', tabs.join(',') === 'board,orders,bank,stats,reviews', tabs.join(','));
+  check('obsluha (UI): poznámka o roli „obsluha“', /přihlášeni jako obsluha/.test(norm(await sPage.textContent('#nav'))));
+  check('obsluha (UI): v banneru není Zveřejnit/Skrýt', !(await sPage.$('#pub')) && !(await sPage.$('#unpub')));
+  await sPage.goto(BASE + '/tiskar/#account');
+  await sPage.waitForSelector('#nav button.active', { timeout: 5000 }).catch(() => {});
+  await sPage.waitForTimeout(400);
+  check('obsluha (UI): #account → přesměrováno na Nástěnku', (await sPage.$eval('#nav button.active', b => b.dataset.tab).catch(() => '')) === 'board' && !!(await sPage.$('#board')));
+  await sPage.click('#nav button[data-tab="reviews"]'); await sPage.waitForTimeout(500);
+  check('obsluha (UI): hodnocení bez formuláře odpovědi', !(await sPage.$('[data-save]')) && /Odpovídat na hodnocení může vlastník účtu/.test(await text(sPage)));
+  await sPage.context().close();
+  // zablokování obsluhy
+  await tab(page, 'users');
+  page._dialogAnswers.push(true);
+  await clearToasts(page);
+  await page.click(`tr[data-uid="${su.id}"] [data-active="0"]`);
+  check('uživatelé (UI): obsluha zablokována', /Uživatel zablokován/.test(await lastToast(page) || ''));
+  check('zablokovaná obsluha: stávající přihlášení zneplatněno → 401', (await s.get('/api/printer/orders')).status === 401);
+  check('zablokovaná obsluha: nové přihlášení odmítnuto', (await new Client().post('/api/auth/login', STAFF)).status !== 200);
+}
