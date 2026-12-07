@@ -68,7 +68,7 @@ label.check input { margin-top: 3px; flex: none; }
 .order-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 
 @media (max-width: 760px) {
-  .offer-map { height: 280px; position: static; }
+  .offer-map { height: 280px; position: relative !important; top: auto; }
   .offer { grid-template-columns: 1fr; }
   .offer-price { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; justify-content: flex-start; }
   .offer .price, .offer-price .right, .old-price { text-align: left; }
@@ -79,3 +79,4 @@ label.check input { margin-top: 3px; flex: none; }
   .kv { grid-template-columns: 1fr; }
   .timeline div { min-width: 0; font-size: .7rem; }
 }
+.kv dd { overflow-wrap: anywhere; min-width: 0; }

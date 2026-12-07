@@ -253,7 +253,8 @@ function discountCtx() {
   const ref = $('#referral').value.trim();
   const email = $('#email').value.trim() || (state.customer && state.customer.email) || '';
   if (coupon) ctx.coupon = coupon;
-  if (ref && !state.refInvalid) ctx.referral = ref;
+  // doporučení platí jen pro první objednávku – stálému zákazníkovi ho neposíláme
+  if (ref && !state.refInvalid && !(state.customer && state.customer.has_orders)) ctx.referral = ref;
   if (email) ctx.email = email;
   return ctx;
 }

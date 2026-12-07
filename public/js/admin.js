@@ -24,6 +24,7 @@ const fmtDetails = s => { if (!s) return ''; try { return esc(JSON.stringify(JSO
 const smoney = n => { n = Number(n) || 0; return `<span class="amount ${n < -0.004 ? 'neg' : n > 0.004 ? 'pos' : ''}">${n > 0.004 ? '+' : ''}${money(n)}</span>`; };
 const balNote = b => b < -0.004 ? '<span class="small muted">dluh tiskárny</span>' : b > 0.004 ? '<span class="small muted">přeplatek / kredit</span>' : '<span class="small muted">vyrovnáno</span>';
 const dDate = s => { if (!s) return ''; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s); return m ? `${+m[3]}. ${+m[2]}. ${m[1]}` : esc(s); };
+const dDay = s => { const d = parseTs(s); return d ? d.toLocaleDateString('cs-CZ', { timeZone: 'Europe/Prague' }) : '–'; };
 const monthLabel = p => { const m = /^(\d{4})-(\d{2})$/.exec(p || ''); return m ? `${+m[2]}/${m[1]}` : esc(p || ''); };
 const yes = v => v ? '<span class="badge ok">ano</span>' : '<span class="muted small">ne</span>';
 const empty = (cols, text) => `<tr><td colspan="${cols}" class="muted">${text}</td></tr>`;
@@ -113,7 +114,7 @@ async function orders(arg = {}) {
       ${rows.map(o => {
         const disc = (o.discount_printer || 0) + (o.discount_platform || 0);
         return `<tr class="click" data-code="${esc(o.code)}"><td class="nw"><strong>${esc(o.code)}</strong>${dmap[o.code] ? '<br>' + disputeBadge(dmap[o.code]) : ''}</td><td class="small nw">${dt(o.created_at)}</td><td>${statusBadge(o.status, o.status_label)}</td>
-        <td class="small">${esc(o.printer_name)}<br><span class="muted">${esc(o.location_name || '')}</span></td><td class="small clip">${esc(o.contact_email)}<br>${esc(o.contact_phone)}</td>
+        <td class="small wide">${esc(o.printer_name)}<br><span class="muted">${esc(o.location_name || '')}</span></td><td class="small clip">${esc(o.contact_email)}<br>${esc(o.contact_phone)}</td>
         <td class="right amount">${money(o.total)}${disc > 0 ? `<br><span class="small muted" title="sleva tiskárny ${money(o.discount_printer)}, sleva CMYK.cz ${money(o.discount_platform)}">sleva −${money(disc)}</span>` : ''}${o.coupon_code ? `<br><span class="badge cyan">${esc(o.coupon_code)}</span>` : ''}</td>
         <td class="right amount">${money(o.commission_amount)}<br><span class="small muted">${num(o.commission_pct)} %</span></td>
         <td class="small nw">${PAY[o.payment_method] || esc(o.payment_method)}${o.payment_status === 'paid' && o.payment_method === 'card' ? `<br><span class="muted">brána ${money(o.withheld_amount)}<br>tiskárně ${money(o.payout_amount ?? o.total)}</span>` : ''}${o.payment_status === 'refunded' ? '<br><span class="badge err">vráceno</span>' : ''}</td>
@@ -441,11 +442,11 @@ async function commissions(arg = {}) {
     </table></div>
     <div class="a-head" style="margin-top:26px"><h3 style="margin:0">Vystavená vyúčtování</h3><div class="spacer"></div>
       <div class="seg" id="invSeg">${segs.map(([k, l]) => `<button data-f="${k}" class="${k === invFilter ? 'active' : ''}">${l}</button>`).join('')}</div></div>
-    <div class="tbl-wrap"><table class="tbl compact"><tr><th>Číslo</th><th>Tiskárna</th><th>Období</th><th class="right">Obj.</th><th class="right">Provize</th><th class="right">Strženo</th><th class="right">Zůstatek</th><th class="right">K úhradě</th><th>Vystaveno</th><th>Splatnost</th><th>Stav</th><th></th></tr>
-      ${invRows.map(i => `<tr><td class="nw"><a href="#" data-show="${i.id}">${esc(i.number)}</a></td><td class="small">${esc(i.printer_name)}</td><td class="nw">${esc(i.period)}</td><td class="right">${i.orders_count}</td>
-        <td class="right amount">${money(i.commission_amount)}</td><td class="right amount">${money(i.withheld_amount)}</td><td class="right">${smoney(i.balance_after)}</td><td class="right amount"><strong>${i.amount_due > 0 ? money(i.amount_due) : '–'}</strong></td>
-        <td class="small nw">${dt(i.issued_at)}</td><td class="small nw">${dDate(i.due_at) || '–'}</td><td>${stmtBadge(i.status)}</td>
-        <td class="acts">${i.status === 'issued' ? `<button class="btn small" data-paid="${i.id}">Uhrazeno</button>` : ''}${['issued', 'settled'].includes(i.status) ? `<button class="btn small danger" data-storno="${i.id}">Storno</button>` : ''}</td></tr>`).join('') || empty(12, 'Žádná vyúčtování.')}
+    <div class="tbl-wrap"><table class="tbl compact"><tr><th>Číslo</th><th>Tiskárna</th><th>Období</th><th class="right">Obj.</th><th class="right">Provize</th><th class="right">Zůstatek</th><th class="right">K úhradě</th><th>Vystaveno</th><th>Splatnost</th><th>Stav</th><th></th></tr>
+      ${invRows.map(i => `<tr><td class="nw"><a href="#" data-show="${i.id}">${esc(i.number)}</a></td><td class="small wide">${esc(i.printer_name)}</td><td class="nw">${esc(i.period)}</td><td class="right">${i.orders_count}</td>
+        <td class="right amount">${money(i.commission_amount)}</td><td class="right">${smoney(i.balance_after)}</td><td class="right amount"><strong>${i.amount_due > 0 ? money(i.amount_due) : '–'}</strong></td>
+        <td class="small nw" title="${dt(i.issued_at)}">${dDay(i.issued_at)}</td><td class="small nw">${dDate(i.due_at) || '–'}</td><td>${stmtBadge(i.status)}</td>
+        <td class="acts">${i.status === 'issued' ? `<button class="btn small" data-paid="${i.id}">Uhrazeno</button>` : ''}${['issued', 'settled'].includes(i.status) ? `<button class="btn small danger" data-storno="${i.id}">Storno</button>` : ''}</td></tr>`).join('') || empty(11, 'Žádná vyúčtování.')}
     </table></div>`;
   const reload = () => showTab('commissions', { period: r.period, inv: invFilter });
   $('#period').onchange = () => { if ($('#period').value) showTab('commissions', { period: $('#period').value, inv: invFilter }); };
@@ -501,7 +502,7 @@ async function showInvoice(id, after) {
     ${outcome}
     <h3>Pohyby na kontě</h3>
     <div class="tbl-wrap"><table class="tbl compact"><tr><th>Datum</th><th>Pohyb</th><th>Objednávka</th><th>Poznámka</th><th class="right">Částka</th></tr>
-      ${i.entries.map(e => `<tr><td class="small nw">${dt(e.ts)}</td><td class="small">${esc(e.label)}</td><td>${esc(e.order_code || '')}</td><td class="small">${esc(e.note || e.ref || '')}</td><td class="right">${smoney(e.amount)}</td></tr>`).join('') || empty(5, 'Žádné pohyby.')}
+      ${i.entries.map(e => `<tr><td class="small nw">${dt(e.ts)}</td><td class="small">${esc(e.label)}</td><td>${esc(e.order_code || '')}</td><td class="small">${esc(e.note || (e.ref !== e.order_code ? e.ref || '' : ''))}</td><td class="right">${smoney(e.amount)}</td></tr>`).join('') || empty(5, 'Žádné pohyby.')}
       <tr class="total"><td colspan="4">Součet pohybů</td><td class="right">${smoney(i.entries.reduce((s, e) => s + e.amount, 0))}</td></tr></table></div>
     <h3 style="margin-top:16px">Objednávky</h3>
     <div class="tbl-wrap"><table class="tbl compact"><tr><th>Objednávka</th><th>Zaplaceno</th><th>Platba</th><th class="right">Cena</th><th class="right">Sazba</th><th class="right">Provize</th><th class="right">Strženo bránou</th></tr>
@@ -718,7 +719,7 @@ async function moderation(arg = {}) {
     <div class="a-head" style="margin-top:24px"><h3 style="margin:0">Hodnocení</h3><div class="spacer"></div>
       <div class="seg">${segs.map(([k, l]) => `<button data-f="${k}" class="${k === filter ? 'active' : ''}">${l}</button>`).join('')}</div></div>
     <div class="tbl-wrap"><table class="tbl compact"><tr><th>Datum</th><th>Tiskárna</th><th>Obj.</th><th>Hodnocení</th><th>Komentář</th><th>Stav</th><th></th></tr>
-      ${revs.map(v => `<tr><td class="small nw">${dt(v.created_at)}</td><td class="small">${esc(v.printer_name)}</td><td><a href="#" data-code="${esc(v.order_code)}">${esc(v.order_code)}</a></td><td>${stars(v.stars)}</td>
+      ${revs.map(v => `<tr><td class="small nw">${dt(v.created_at)}</td><td class="small">${esc(v.printer_name)}</td><td><a href="#" data-code="${esc(v.order_code)}">${esc(v.order_code)}</a></td><td class="nw">${stars(v.stars)}</td>
         <td class="small clip">${esc(v.comment || '')}${v.author ? `<div class="muted">— ${esc(v.author)}</div>` : ''}${v.reply ? `<div class="muted">Odpověď tiskárny: ${esc(v.reply)}</div>` : ''}${v.reported ? `<div><span class="badge warn">nahlášeno</span> ${esc(v.report_reason || '')}</div>` : ''}</td>
         <td>${v.status === 'hidden' ? '<span class="badge">skryto</span>' : '<span class="badge ok">zveřejněno</span>'}</td>
         <td class="acts">${v.status === 'hidden' ? `<button class="btn small" data-pub="${v.id}">Zveřejnit</button>` : `${v.reported ? `<button class="btn small" data-pub="${v.id}" title="Hlášení zamítnout, hodnocení ponechat">Ponechat</button>` : ''}<button class="btn small danger" data-hide="${v.id}">Skrýt</button>`}</td></tr>`).join('') || empty(7, 'Žádná hodnocení.')}
@@ -837,7 +838,7 @@ const SETTINGS = [
   ]],
   ['Věrnost, doporučení a studenti', [
     ['loyalty_pct', 's_loy', 'Věrnostní kredit (%)', 'Kolik procent z ceny vyzvednuté objednávky se připíše zákazníkovi jako kredit (hradí CMYK.cz).', 'type="number" step="0.1" min="0" max="20"'],
-    ['referral_bonus', 's_refb', 'Odměna za doporučení (Kč)', 'Kredit pro doporučujícího zákazníka po první zaplacené objednávce nového zákazníka.', 'type="number" step="1" min="0" max="1000"'],
+    ['referral_bonus', 's_refb', 'Odměna za doporučení (Kč)', 'Kredit pro doporučujícího zákazníka po vyzvednutí první objednávky nového zákazníka.', 'type="number" step="1" min="0" max="1000"'],
     ['referral_welcome', 's_refw', 'Uvítací sleva doporučeného (Kč)', 'Sleva na první objednávku zákazníka přišlého přes doporučení (hradí CMYK.cz).', 'type="number" step="1" min="0" max="1000"'],
     ['credit_max_pct', 's_cmax', 'Max. úhrada kreditem (%)', 'Jakou část ceny objednávky smí zákazník uhradit kreditem.', 'type="number" step="1" min="0" max="100"'],
     ['student_domains', 's_stud', 'Studentské e-mailové domény', 'Domény oddělené čárkou; zákazník s e-mailem na těchto doménách je ověřený student.', 'textarea'],
@@ -852,10 +853,10 @@ async function settings() {
   const tk = ticket();
   const s = await api('/api/admin/settings');
   if (stale(tk)) return;
-  const field = ([k, id, label, help, attrs]) => `<div class="field"><label for="${id}">${label}</label>${attrs === 'textarea'
+  const field = ([k, id, label, help, attrs]) => `<div class="field" ${attrs === 'textarea' ? 'style="grid-column:1/-1"' : ''}><label for="${id}">${label}</label>${attrs === 'textarea'
     ? `<textarea id="${id}" rows="3">${esc(s[k] ?? '')}</textarea>` : `<input id="${id}" ${attrs} value="${esc(s[k] ?? '')}">`}<div class="help">${help}</div></div>`;
   C().innerHTML = `<form class="card" id="sf"><h2>Nastavení</h2>
-    ${SETTINGS.map(([title, fields]) => `<div class="settings-sec"><h3>${title}</h3><div class="grid ${fields.length % 3 === 0 ? 'three' : 'two'}">${fields.map(field).join('')}</div></div>`).join('')}
+    ${SETTINGS.map(([title, fields]) => `<div class="settings-sec"><h3>${title}</h3><div class="grid ${fields.length === 4 ? 'two' : 'three'}">${fields.map(field).join('')}</div></div>`).join('')}
     <button class="btn primary">Uložit</button></form>
     <div class="card" id="maint"><h3>Údržba</h3>
       <p class="muted small">Plánovač běží automaticky; zde jej lze spustit ručně: pošle připomínky vyzvednutí, zruší nezaplacené objednávky po lhůtě, smaže tiskové soubory po době uchování a nahrané, ale neobjednané soubory starší 48 hodin.</p>

@@ -24,7 +24,7 @@
 .promo-list li::before { content: '%'; position: absolute; left: 0; top: 4px; width: 16px; height: 16px; border-radius: 50%; background: var(--m); color: #fff; font-size: .68rem; font-weight: 800; display: flex; align-items: center; justify-content: center; }
 .sort-note { font-size: .85rem; color: var(--muted); margin: 12px 0 0; }
 .cat-map { height: 600px; position: sticky; top: 80px; }
-@media (max-width: 760px) { .cat-map { height: 320px; position: static; } .cat-layout > div:last-child { order: -1; } }
+@media (max-width: 760px) { .cat-map { height: 320px; position: relative; top: auto; } .cat-layout > div:last-child { order: -1; } }
 
 /* profil tiskárny */
 .review { padding: 12px 0; border-bottom: 1px solid var(--line); }

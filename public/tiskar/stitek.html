@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Štítek objednávky – CMYK.cz</title>
+<link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/printer.css">
+</head>
+<body class="label-page">
+<div class="label-tools">
+  <button class="btn primary" id="printBtn" disabled>🖨 Vytisknout štítek</button>
+  <button class="btn" id="closeBtn">Zavřít</button>
+  <span class="small muted">Formát 100 × 150 mm</span>
+</div>
+<div id="label" class="label"><p class="muted">Načítám…</p></div>
+<script src="/js/common.js"></script>
+<script>
+'use strict';
+(async () => {
+  const qs = new URLSearchParams(location.search);
+  const code = String(qs.get('kod') || '').trim().toUpperCase();
+  const box = $('#label');
+  $('#closeBtn').onclick = () => window.close();
+  if (!/^[A-Z0-9]{3,20}$/.test(code)) { box.innerHTML = '<p class="alert err">Chybí nebo je neplatný kód objednávky.</p>'; return; }
+  let o;
+  try { o = await api('/api/printer/orders/' + encodeURIComponent(code) + '/label'); }
+  catch (e) {
+    box.innerHTML = `<p class="alert err">${esc(e.status === 401 ? 'Nejste přihlášeni do administrace tiskárny.' : e.message)}</p>`;
+    return;
+  }
+  document.title = `Štítek ${o.code} – CMYK.cz`;
+  const paid = o.payment_status === 'paid';
+  const sp = +o.express;
+  box.innerHTML = `
+    <div class="l-head">
+      <div>
+        <div style="font-size:8pt;color:#444">CMYK.cz · objednávka</div>
+        <div class="l-code">${esc(o.code)}</div>
+        <div>${sp ? `<span class="l-flag">${esc((o.speed_label || (sp === 2 ? 'Super expres' : 'Expres')).toUpperCase())}</span>` : ''}${o.thesis ? '<span class="l-flag outline">ZÁVĚREČNÁ PRÁCE</span>' : ''}<span class="l-flag ${paid ? 'outline' : ''}">${paid ? 'ZAPLACENO' : o.payment_status === 'refunded' ? 'VRÁCENO' : 'NEZAPLACENO'}</span></div>
+      </div>
+      <img class="l-qr" id="qr" alt="QR kód objednávky ${esc(o.code)}" src="/api/printer/orders/${encodeURIComponent(o.code)}/label-qr.png">
+    </div>
+    <div class="l-row"><span class="l-k">Zákazník</span><b>${esc(o.contact_name || '–')}</b></div>
+    <div class="l-row"><span class="l-k">Telefon</span><b>${esc(o.contact_phone || '–')}</b></div>
+    <div class="l-row"><span class="l-k">Vyzvednutí</span><b>${esc(o.location || '–')}</b></div>
+    <div class="l-row"><span class="l-k">Termín</span><span class="l-due">${o.due_at ? esc(dShort(o.due_at)) : '–'}</span></div>
+    <div class="l-sum">${esc(o.summary)}</div>
+    ${o.files && o.files.length ? `<table><tr><th>Soubor</th><th>Strany</th><th class="n">Ks</th></tr>
+      ${o.files.map(f => `<tr><td>${esc(f.name)}${f.participant ? `<br><i>${esc(f.participant)}</i>` : ''}</td><td>${f.range ? esc(f.range) + ' ' : ''}(${esc(f.pages)} str.)</td><td class="n">${esc(f.copies || '–')}</td></tr>`).join('')}</table>` : ''}
+    <div class="l-foot"><span>Cena: <b>${esc(money(o.total))}</b></span><span>Vytištěno ${esc(new Date().toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }))}</span></div>`;
+  const btn = $('#printBtn');
+  btn.disabled = false;
+  btn.onclick = () => window.print();
+  if (qs.get('tisk') === '1') {
+    const img = $('#qr');
+    const go = () => setTimeout(() => window.print(), 150);
+    if (img.complete) go(); else { img.onload = go; img.onerror = go; }
+  }
+})();
+</script>
+</body>
+</html>

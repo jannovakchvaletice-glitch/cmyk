@@ -25,7 +25,7 @@ function demoAccount(seed, bank) {
 const WEEK = (wd, sat = '', sun = '') => ({ 1: wd, 2: wd, 3: wd, 4: wd, 5: wd, 6: sat, 0: sun });
 
 const PRINTERS = [
-  { brand: 'Demo Tisk Karlovo náměstí', city: 'Praha', express: 1, std: 24, exh: 1, surcharge: 50, min: 20,
+  { brand: 'Demo Tisk Karlovo náměstí', city: 'Praha', express: 1, std: 24, exh: 3, surcharge: 50, min: 20,
     locs: [
       { name: 'Pobočka Karlovo nám.', street: 'Karlovo náměstí 10', city: 'Praha', zip: '120 00', lat: 50.0755, lng: 14.4189, hours: WEEK('08:00-19:00', '10:00-14:00') },
       { name: 'Pobočka Dejvice', street: 'Jugoslávských partyzánů 3', city: 'Praha', zip: '160 00', lat: 50.1027, lng: 14.3920, hours: WEEK('08:00-18:00') },
@@ -102,7 +102,7 @@ function seed() {
     // akce a slevy
     const promo = db.prepare(`INSERT INTO promotions(printer_id, name, kind, value, code, min_total, weekdays, hour_from, hour_to, student_only, first_order_only, max_uses)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-    promo.run(ids[1], 'Happy hours 7:30–10:00: −15 %', 'percent', 15, null, 0, '1,2,3,4,5', 7, 10, 0, 0, null);
+    promo.run(ids[1], 'Happy hours 7:00–10:00: −15 %', 'percent', 15, null, 0, '1,2,3,4,5', 7, 10, 0, 0, null);
     promo.run(ids[0], 'Studentská sleva 10 %', 'percent', 10, null, 0, null, null, null, 1, 0, null);
     promo.run(ids[3], 'Kód BRNO50: −50 Kč od 300 Kč', 'fixed', 50, 'BRNO50', 300, null, null, null, 0, 0, 100);
     promo.run(ids[7], 'První objednávka −20 %', 'percent', 20, null, 0, null, null, null, 0, 1, null);
@@ -129,6 +129,7 @@ function seedHistory(ids) {
     { p: 0, loc: 0, pages: 12, sheets: 12, color: 'color', binding: 'none', total: 96, method: 'qr', stars: 4, comment: 'Barvy v pořádku, jen chvíli trvalo potvrzení platby.' },
     { p: 3, loc: 0, pages: 40, sheets: 20, color: 'bw', binding: 'ring', total: 100, method: 'card', stars: 5, comment: null },
     { p: 1, loc: 0, pages: 8, sheets: 8, color: 'bw', binding: 'none', total: 14.4, method: 'qr', stars: 3, comment: 'Levné, ale musel jsem čekat ve frontě.' },
+    { p: 1, loc: 0, pages: 20, sheets: 20, color: 'bw', binding: 'none', total: 36, method: 'card', stars: null, comment: null }, // bez hodnocení – ukázka tlačítka „Ohodnotit“
   ];
   samples.forEach((x, i) => {
     const pid = ids[x.p];
@@ -146,7 +147,7 @@ function seedHistory(ids) {
     ledger.onPaid(o);
     db.prepare('UPDATE ledger SET ts = ? WHERE order_id = ?').run(when, o.id);
     customers.onPickedUp(db.prepare('SELECT * FROM orders WHERE id = ?').get(o.id));
-    db.prepare('INSERT INTO reviews(order_id, printer_id, customer_id, stars, comment, author, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    if (x.stars) db.prepare('INSERT INTO reviews(order_id, printer_id, customer_id, stars, comment, author, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(o.id, pid, c.id, x.stars, x.comment, 'Demo', when.replace('T', ' ').slice(0, 19));
   });
 }

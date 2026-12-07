@@ -55,6 +55,7 @@ router.get('/meta', (_req, res) => {
     referral_welcome: Number(getSetting('referral_welcome') || 0), credit_max_pct: Number(getSetting('credit_max_pct') || 50),
     boost_top_price: Number(getSetting('boost_top_price')), boost_highlight_price: Number(getSetting('boost_highlight_price')),
     boost_days: Number(getSetting('boost_days') || 30), settlement_threshold: Number(getSetting('settlement_threshold') || 0),
+    retention_days: Number(getSetting('retention_days') || 30),
   });
 });
 
@@ -257,8 +258,8 @@ router.post('/orders', (req, res) => {
       customerId = req.customer.id;
       db.prepare('UPDATE customers SET phone = ?, name = COALESCE(?, name) WHERE id = ?').run(phone, String(b.name || '').trim() || null, customerId);
     } else {
-      db.prepare(`INSERT INTO customers(email, phone, name) VALUES (?, ?, ?)
-                  ON CONFLICT(email) DO UPDATE SET phone = excluded.phone, name = COALESCE(excluded.name, customers.name)`)
+      // Nepřihlášený objednatel nesmí měnit profil existujícího zákazníka (kontakt se ukládá jen k objednávce).
+      db.prepare(`INSERT INTO customers(email, phone, name) VALUES (?, ?, ?) ON CONFLICT(email) DO NOTHING`)
         .run(email, phone, String(b.name || '').trim() || null);
       customerId = db.prepare('SELECT id FROM customers WHERE email = ?').get(email).id;
     }
@@ -454,7 +455,7 @@ router.post('/groups', (req, res) => {
 });
 
 function groupView(g, isAdmin) {
-  const items = db.prepare(`SELECT upload_key, original_name, pages, copies, participant, created_at FROM files WHERE group_id = ? AND order_id IS NULL AND deleted_at IS NULL ORDER BY id`).all(g.id);
+  const items = db.prepare(`SELECT upload_key, original_name, pages, copies, participant, created_at FROM files WHERE group_id = ? AND (order_id IS NULL OR order_id = ?) AND deleted_at IS NULL ORDER BY id`).all(g.id, g.order_id || 0);
   return { code: g.code, name: g.name, deadline: g.deadline, status: g.status, is_organizer: isAdmin,
     order: g.order_id ? db.prepare('SELECT code, status FROM orders WHERE id = ?').get(g.order_id) : null,
     items: items.map(i => ({ ...i, key: isAdmin ? i.upload_key : undefined, upload_key: undefined })) };
@@ -477,13 +478,16 @@ router.post('/groups/:code/items', (req, res) => {
   const copies = parseInt(b.copies, 10) || 1;
   if (!(copies >= 1 && copies <= 50)) throw new HttpError(400, 'Počet kopií musí být 1–50.');
   const keys = Array.isArray(b.files) ? b.files : [];
-  let n = 0;
-  for (const k of keys) {
-    const r = db.prepare(`UPDATE files SET group_id = ?, participant = ?, copies = ? WHERE upload_key = ? AND status = 'ok' AND order_id IS NULL AND group_id IS NULL`).run(g.id, participant, copies, String(k));
-    n += Number(r.changes);
-  }
-  if (!n) throw new HttpError(400, 'Nahrajte alespoň jeden platný soubor.');
-  if (db.prepare('SELECT COUNT(*) c FROM files WHERE group_id = ? AND order_id IS NULL').get(g.id).c > 50) throw new HttpError(400, 'Skupina může mít nejvýše 50 souborů.');
+  const n = tx(() => {
+    let added = 0;
+    for (const k of keys) {
+      const r = db.prepare(`UPDATE files SET group_id = ?, participant = ?, copies = ? WHERE upload_key = ? AND status = 'ok' AND order_id IS NULL AND group_id IS NULL`).run(g.id, participant, copies, String(k));
+      added += Number(r.changes);
+    }
+    if (!added) throw new HttpError(400, 'Nahrajte alespoň jeden platný soubor.');
+    if (db.prepare('SELECT COUNT(*) c FROM files WHERE group_id = ? AND order_id IS NULL AND deleted_at IS NULL').get(g.id).c > 50) throw new HttpError(400, 'Skupina může mít nejvýše 50 souborů.');
+    return added;
+  });
   audit(req, 'group.add', 'group', g.code, { participant, files: n }, { type: 'customer', label: participant });
   res.json({ ok: true, added: n });
 });
