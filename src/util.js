@@ -98,20 +98,24 @@ function parseHours(hoursJson) {
   }
   return out;
 }
-function isOpenAt(hoursJson, date = new Date()) {
+const ymd = p => p.toISOString().slice(0, 10);
+/** closed = [{ date_from:'YYYY-MM-DD', date_to:'YYYY-MM-DD' }] – dny mimořádného uzavření (dovolená, svátky) */
+const isClosedDay = (p, closed) => (closed || []).some(c => ymd(p) >= c.date_from && ymd(p) <= c.date_to);
+function isOpenAt(hoursJson, date = new Date(), closed = []) {
   const h = parseHours(hoursJson);
   const p = toPrague(date);
+  if (isClosedDay(p, closed)) return false;
   const d = h[p.getUTCDay()];
   const mins = p.getUTCHours() * 60 + p.getUTCMinutes();
   return !!(d && mins >= d.open && mins < d.close);
 }
 /** Posune okamžik na nejbližší otevírací dobu (pokud je mimo ni). Vrací skutečný Date, nebo null. */
-function snapToOpening(hoursJson, date) {
+function snapToOpening(hoursJson, date, closed = []) {
   const h = parseHours(hoursJson);
   if (!Object.values(h).some(Boolean)) return date; // bez zadané otevírací doby
   let p = toPrague(date);
-  for (let i = 0; i < 15; i++) {
-    const d = h[p.getUTCDay()];
+  for (let i = 0; i < 90; i++) {
+    const d = isClosedDay(p, closed) ? null : h[p.getUTCDay()];
     const mins = p.getUTCHours() * 60 + p.getUTCMinutes();
     if (d) {
       if (mins < d.open) { p.setUTCHours(0, d.open, 0, 0); return fromPrague(p); }
@@ -140,5 +144,5 @@ class HttpError extends Error {
 module.exports = {
   hashPassword, verifyPassword, randomCode, uniqueOrderCode, token, validIco,
   czAccountToIban, validIban, toPrague, fromPrague, parseHours, isOpenAt, snapToOpening,
-  haversineKm, round2, isEmail, isPhone, HttpError, TZ,
+  haversineKm, round2, isEmail, isPhone, HttpError, TZ, isClosedDay,
 };

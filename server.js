@@ -2,6 +2,7 @@
 const express = require('express');
 const path = require('node:path');
 const { loadUser } = require('./src/auth');
+const { loadCustomer } = require('./src/customers');
 const { HttpError } = require('./src/util');
 
 const app = express();
@@ -10,6 +11,7 @@ app.disable('x-powered-by');
 app.set('trust proxy', process.env.TRUST_PROXY || false); // za reverzní proxy nastavit TRUST_PROXY=loopback
 app.use(express.json({ limit: '1mb' }));
 app.use(loadUser);
+app.use(loadCustomer);
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
@@ -36,6 +38,7 @@ app.use('/api', (req, _res, next) => {
 
 app.use('/api', require('./src/routes/public'));
 app.use('/api/auth', require('./src/routes/auth'));
+app.use('/api/customer', require('./src/routes/customer'));
 app.use('/api/printer', require('./src/routes/printer'));
 app.use('/api/admin', require('./src/routes/admin'));
 app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Neznámý požadavek.')));
@@ -57,6 +60,7 @@ app.use((err, req, res, _next) => {
 
 if (require.main === module) {
   if (process.env.SEED_ON_START !== '0') require('./src/seed').seedIfEmpty();
+  if (process.env.SCHEDULER !== '0') require('./src/scheduler').start();
   const port = Number(process.env.PORT || 3000);
   app.listen(port, () => console.log(`CMYK.cz demo běží na http://localhost:${port}`));
 }

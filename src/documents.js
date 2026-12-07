@@ -53,6 +53,57 @@ async function countPdfPages(file) {
   return pdf.getPageCount();
 }
 
+/**
+ * Rozpozná barevné strany: vykreslí PDF v nízkém rozlišení (poppler pdftoppm) a hledá pixely se sytostí.
+ * Vrací pole čísel barevných stran, nebo null (nástroj chybí, dokument je příliš dlouhý, chyba).
+ */
+function detectColorPages(pdfPath, pages) {
+  if (process.env.COLOR_DETECT === '0' || pages > 600) return Promise.resolve(null);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cd-'));
+  return new Promise(resolve => {
+    execFile(process.env.PDFTOPPM_BIN || 'pdftoppm', ['-r', '18', pdfPath, path.join(dir, 'p')], { timeout: 120_000 }, err => {
+      try {
+        if (err) return resolve(null);
+        const files = fs.readdirSync(dir).filter(f => f.endsWith('.ppm'))
+          .sort((a, b) => parseInt(a.replace(/\D/g, ''), 10) - parseInt(b.replace(/\D/g, ''), 10));
+        const color = [];
+        files.forEach((f, i) => { if (isColorPpm(fs.readFileSync(path.join(dir, f)))) color.push(i + 1); });
+        resolve(files.length === pages ? color : null);
+      } catch { resolve(null); }
+      finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    });
+  });
+}
+function isColorPpm(buf) {
+  // hlavička P6\n<w> <h>\n255\n (mezi tokeny libovolné bílé znaky)
+  let pos = 0; const tok = [];
+  while (tok.length < 4) {
+    while (/\s/.test(String.fromCharCode(buf[pos]))) pos++;
+    let t = ''; while (!/\s/.test(String.fromCharCode(buf[pos]))) t += String.fromCharCode(buf[pos++]);
+    tok.push(t);
+  }
+  pos++;
+  const n = (+tok[1]) * (+tok[2]);
+  let colored = 0;
+  for (let i = 0; i < n; i++) {
+    const o = pos + i * 3, r = buf[o], g = buf[o + 1], b = buf[o + 2];
+    if (Math.max(r, g, b) - Math.min(r, g, b) > 48) colored++;
+  }
+  return colored >= Math.max(3, n * 0.0008);
+}
+
+/** Tiskový balík: jeden PDF se zvolenými stranami všech souborů zakázky (jedna sada). */
+async function buildPackage(files) {
+  const out = await PDFDocument.create();
+  for (const f of files) {
+    const src = await PDFDocument.load(fs.readFileSync(f.pdf_path), { ignoreEncryption: true, updateMetadata: false });
+    const sel = (f.pages_list && f.pages_list.length ? f.pages_list : src.getPageIndices().map(i => i + 1)).map(p => p - 1);
+    const copied = await out.copyPages(src, sel);
+    copied.forEach(p => out.addPage(p));
+  }
+  return Buffer.from(await out.save());
+}
+
 /** Vrací { pdfPath, pages } nebo vyhodí chybu s českou zprávou. */
 async function processUpload(storedPath, originalName, workDir) {
   const ext = path.extname(originalName).toLowerCase();
@@ -74,7 +125,8 @@ async function processUpload(storedPath, originalName, workDir) {
   try { pages = await countPdfPages(pdfPath); }
   catch { throw new Error('Soubor PDF se nepodařilo přečíst (poškozený nebo chráněný soubor).'); }
   if (!pages) throw new Error('Dokument neobsahuje žádnou stranu.');
-  return { pdfPath, pages };
+  const colorPages = await detectColorPages(pdfPath, pages);
+  return { pdfPath, pages, colorPages };
 }
 
-module.exports = { processUpload, ALLOWED_EXT };
+module.exports = { processUpload, detectColorPages, buildPackage, ALLOWED_EXT };

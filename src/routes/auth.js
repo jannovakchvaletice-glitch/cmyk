@@ -48,7 +48,7 @@ router.post('/logout', (req, res) => {
 router.get('/me', (req, res) => {
   if (!req.user) return res.json({ user: null });
   const printer = req.user.printer_id ? db.prepare('SELECT id, name, brand, status FROM printers WHERE id = ?').get(req.user.printer_id) : null;
-  res.json({ user: { id: req.user.id, email: req.user.email, name: req.user.name, role: req.user.role }, printer });
+  res.json({ user: { id: req.user.id, email: req.user.email, name: req.user.name, role: req.user.role, printer_role: req.user.role === 'printer' ? req.user.printer_role : undefined }, printer });
 });
 
 // Registrace tiskárny: IČO (ověření v ARES) + přístupové údaje

@@ -214,7 +214,191 @@ CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log(entity, entity_id);
 CREATE INDEX IF NOT EXISTS idx_locations_printer ON locations(printer_id);
 `);
 
-const defaults = { commission_pct: '5', invoice_due_days: '14', platform_name: 'CMYK.cz' };
+// ---------- rozšíření v2 (migrace existující databáze) ----------
+function addColumn(table, col, def) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+  if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
+for (const [col, def] of [
+  ['super_enabled', 'INTEGER NOT NULL DEFAULT 0'], ['super_hours', 'INTEGER NOT NULL DEFAULT 1'], ['super_surcharge_pct', 'REAL NOT NULL DEFAULT 100'],
+  ['auto_accept', 'INTEGER NOT NULL DEFAULT 0'], ['paused', 'INTEGER NOT NULL DEFAULT 0'], ['daily_capacity_sheets', 'INTEGER NOT NULL DEFAULT 0'],
+  ['verified', 'INTEGER NOT NULL DEFAULT 0'], ['verified_at', 'TEXT'], ['verification_note', 'TEXT'], ['services_text', 'TEXT'],
+]) addColumn('printers', col, def);
+addColumn('users', 'printer_role', "TEXT NOT NULL DEFAULT 'owner'");   // owner | staff
+for (const [col, def] of [
+  ['color_sheets', 'INTEGER NOT NULL DEFAULT 0'], ['bw_sheets', 'INTEGER NOT NULL DEFAULT 0'],
+  ['price_extras', 'REAL NOT NULL DEFAULT 0'], ['extras_json', 'TEXT'], ['subtotal', 'REAL'],
+  ['discount_printer', 'REAL NOT NULL DEFAULT 0'], ['discount_platform', 'REAL NOT NULL DEFAULT 0'], ['discount_note', 'TEXT'],
+  ['coupon_code', 'TEXT'], ['credit_used', 'REAL NOT NULL DEFAULT 0'], ['referral_bonus', 'REAL NOT NULL DEFAULT 0'],
+  ['thesis', 'INTEGER NOT NULL DEFAULT 0'], ['deadline_at', 'TEXT'], ['group_id', 'INTEGER'], ['sms_notify', 'INTEGER NOT NULL DEFAULT 0'],
+  ['reminders_sent', 'INTEGER NOT NULL DEFAULT 0'], ['last_reminder_at', 'TEXT'],
+  ['ledger_posted', 'INTEGER NOT NULL DEFAULT 0'], ['withheld_amount', 'REAL NOT NULL DEFAULT 0'], ['payout_amount', 'REAL'],
+  ['refunded_amount', 'REAL NOT NULL DEFAULT 0'], ['bind_per_file', 'INTEGER NOT NULL DEFAULT 0'],
+]) addColumn('orders', col, def);
+for (const [col, def] of [
+  ['page_range', 'TEXT'], ['pages_selected', 'INTEGER'], ['color_pages_json', 'TEXT'], ['color_count', 'INTEGER'],
+  ['copies', 'INTEGER'], ['deleted_at', 'TEXT'], ['group_id', 'INTEGER'], ['participant', 'TEXT'],
+]) addColumn('files', col, def);
+for (const [col, def] of [
+  ['referral_code', 'TEXT'], ['referred_by', 'INTEGER'], ['student_verified', 'INTEGER NOT NULL DEFAULT 0'],
+  ['notify_sms', 'INTEGER NOT NULL DEFAULT 0'], ['verified_at', 'TEXT'], ['last_login_at', 'TEXT'],
+]) addColumn('customers', col, def);
+addColumn('outbox', 'channel', "TEXT NOT NULL DEFAULT 'email'");          // email | sms
+for (const [col, def] of [
+  ['kind', "TEXT NOT NULL DEFAULT 'statement'"], ['withheld_amount', 'REAL NOT NULL DEFAULT 0'], ['boost_amount', 'REAL NOT NULL DEFAULT 0'],
+  ['platform_discount_amount', 'REAL NOT NULL DEFAULT 0'], ['other_amount', 'REAL NOT NULL DEFAULT 0'],
+  ['balance_after', 'REAL NOT NULL DEFAULT 0'], ['amount_due', 'REAL NOT NULL DEFAULT 0'],
+]) addColumn('invoices', col, def);
+
+db.exec(`
+CREATE UNIQUE INDEX IF NOT EXISTS idx_customer_ref ON customers(referral_code) WHERE referral_code IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS customer_sessions (
+  token TEXT PRIMARY KEY,
+  customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS login_tokens (
+  token TEXT PRIMARY KEY,
+  customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT
+);
+-- kredit zákazníka (věrnostní program, doporučení, kompenzace); kladné = připsáno, záporné = čerpáno
+CREATE TABLE IF NOT EXISTS customer_credit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  ts TEXT NOT NULL DEFAULT (datetime('now')),
+  type TEXT NOT NULL,              -- loyalty | referral | welcome | used | returned | admin
+  amount REAL NOT NULL,
+  order_id INTEGER REFERENCES orders(id),
+  note TEXT
+);
+CREATE TABLE IF NOT EXISTS favorites (
+  customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  printer_id INTEGER NOT NULL REFERENCES printers(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (customer_id, printer_id)
+);
+CREATE TABLE IF NOT EXISTS reviews (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id),
+  printer_id INTEGER NOT NULL REFERENCES printers(id),
+  customer_id INTEGER REFERENCES customers(id),
+  stars INTEGER NOT NULL,
+  comment TEXT,
+  author TEXT,
+  status TEXT NOT NULL DEFAULT 'published',   -- published | hidden
+  reported INTEGER NOT NULL DEFAULT 0,
+  report_reason TEXT,
+  reply TEXT,
+  replied_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- akce a slevy: printer_id NULL = akce hrazená platformou
+CREATE TABLE IF NOT EXISTS promotions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  printer_id INTEGER REFERENCES printers(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,              -- percent | fixed
+  value REAL NOT NULL,
+  code TEXT,                       -- NULL = uplatní se automaticky
+  min_total REAL NOT NULL DEFAULT 0,
+  valid_from TEXT,                 -- YYYY-MM-DD
+  valid_to TEXT,
+  weekdays TEXT,                   -- např. "1,2,3" (0 = neděle); NULL = všechny dny
+  hour_from INTEGER,               -- "happy hours" (pražský čas)
+  hour_to INTEGER,
+  student_only INTEGER NOT NULL DEFAULT 0,
+  first_order_only INTEGER NOT NULL DEFAULT 0,
+  max_uses INTEGER,
+  used_count INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS extra_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  printer_id INTEGER NOT NULL REFERENCES printers(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,
+  price REAL NOT NULL,
+  UNIQUE (printer_id, type)
+);
+CREATE TABLE IF NOT EXISTS closures (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  printer_id INTEGER NOT NULL REFERENCES printers(id) ON DELETE CASCADE,
+  location_id INTEGER REFERENCES locations(id) ON DELETE CASCADE,   -- NULL = všechny provozovny
+  date_from TEXT NOT NULL,
+  date_to TEXT NOT NULL,
+  note TEXT
+);
+-- předplacené propagace (vyšší pozice, zvýraznění)
+CREATE TABLE IF NOT EXISTS boosts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  printer_id INTEGER NOT NULL REFERENCES printers(id) ON DELETE CASCADE,
+  plan TEXT NOT NULL,              -- top | highlight
+  city TEXT,
+  starts_at TEXT NOT NULL,
+  ends_at TEXT NOT NULL,
+  price REAL NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',   -- active | cancelled
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- konto tiskárny: kladná částka = v její prospěch, záporná = dluží platformě
+CREATE TABLE IF NOT EXISTS ledger (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  printer_id INTEGER NOT NULL REFERENCES printers(id),
+  ts TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  type TEXT NOT NULL,
+  amount REAL NOT NULL,
+  order_id INTEGER REFERENCES orders(id),
+  ref TEXT,
+  note TEXT,
+  statement_id INTEGER REFERENCES invoices(id)
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_printer ON ledger(printer_id, ts);
+CREATE TABLE IF NOT EXISTS disputes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id INTEGER NOT NULL REFERENCES orders(id),
+  status TEXT NOT NULL DEFAULT 'open',     -- open | resolved | rejected
+  reason TEXT NOT NULL,
+  resolution TEXT,
+  refund_amount REAL NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  resolved_at TEXT
+);
+CREATE TABLE IF NOT EXISTS content_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  entity TEXT NOT NULL,            -- review | printer
+  entity_id INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  email TEXT,
+  status TEXT NOT NULL DEFAULT 'open',     -- open | closed
+  resolution TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS groups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL UNIQUE,
+  admin_token TEXT NOT NULL,
+  name TEXT NOT NULL,
+  organizer_email TEXT NOT NULL,
+  deadline TEXT,
+  status TEXT NOT NULL DEFAULT 'open',     -- open | ordered
+  order_id INTEGER REFERENCES orders(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`);
+
+const defaults = {
+  commission_pct: '10', commission_min: '0', invoice_due_days: '14', platform_name: 'CMYK.cz',
+  settlement_threshold: '300',   // dluh tiskárny nižší než tato částka se nefakturuje a převádí se do dalšího měsíce
+  credit_limit: '1000',          // do jaké výše může tiskárna dlužit (QR provize, nákup propagace)
+  boost_top_price: '490', boost_highlight_price: '190', boost_top_slots: '2', boost_days: '30',
+  platform_iban: '', platform_account: '',
+  loyalty_pct: '2', referral_bonus: '30', referral_welcome: '30', credit_max_pct: '50',
+  retention_days: '30', pending_cancel_hours: '48', reminder_hours: '24,72',
+  student_domains: 'cuni.cz,muni.cz,cvut.cz,vutbr.cz,vut.cz,upol.cz,vsb.cz,vse.cz,czu.cz,mendelu.cz,utb.cz,upce.cz,tul.cz,zcu.cz,jcu.cz,osu.cz,uhk.cz,slu.cz,ujep.cz,vscht.cz,ujak.cz,amu.cz,vfu.cz,demo-univerzita.cz',
+};
 for (const [k, v] of Object.entries(defaults)) {
   db.prepare('INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)').run(k, v);
 }
@@ -233,4 +417,4 @@ function tx(fn) {
   catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 
-module.exports = { db, DATA_DIR, getSetting, setSetting, tx };
+module.exports = { db, DATA_DIR, getSetting, setSetting, tx, addColumn };
