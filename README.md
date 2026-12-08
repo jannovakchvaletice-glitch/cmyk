@@ -63,6 +63,10 @@ BASE_URL=http://localhost:3101 node tests/e2e/customer.e2e.js   # obdobně print
 
 Poslední ověřený stav (čerstvá databáze, `SCHEDULER=0`): zákazník 326/326, tiskárna 452 PASS / 2 WARN (známé omezení kontroly polohy v ČR), provozovatel 490/490. Každou sadu spouštějte na nově spuštěném serveru – limit přihlašovacích odkazů se drží v paměti serveru a testy spotřebovávají demo data (TOP pozice, vyúčtování za aktuální měsíc). Volba `NO_UI=1` vynechá prohlížeč, `SKIP_POLL=1` zkrátí test zákazníka.
 
+## Ladicí nasazení zdarma
+
+Aplikaci lze zpřístupnit na veřejné adrese bez nákladů z vlastního počítače přes dočasný tunel Cloudflare (`docker-compose.ladeni.yml`, chráněno heslem `BASIC_AUTH`). Postup a srovnání variant: `docs/ladici-nasazeni.md`.
+
 ## Proměnné prostředí
 
 - `PORT` (3000),
@@ -70,6 +74,7 @@ Poslední ověřený stav (čerstvá databáze, `SCHEDULER=0`): zákazník 326/3
 - `BASE_URL` (odkazy v e-mailech),
 - `COOKIE_SECURE=1` (za HTTPS),
 - `TRUST_PROXY=loopback` (za reverzní proxy na stejném stroji),
+- `BASIC_AUTH=uzivatel:heslo` (heslo pro celý web – ladicí nasazení), `NOINDEX=1` (skrýt před vyhledávači),
 - `SOFFICE_BIN`, `PDFTOPPM_BIN`, `COLOR_DETECT=0` (vypne rozpoznání barevných stran),
 - `SEED_ON_START=0`,
 - `SCHEDULER=0` (vypne plánovač),

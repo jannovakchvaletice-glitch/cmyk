@@ -9,6 +9,21 @@ const app = express();
 app.disable('x-powered-by');
 // důvěřujeme jen reverzní proxy na stejném stroji (nginx); jinak by šlo IP v auditu podvrhnout
 app.set('trust proxy', process.env.TRUST_PROXY || false); // za reverzní proxy nastavit TRUST_PROXY=loopback
+// Ladicí nasazení na veřejné adrese (např. tunel Cloudflare): celý web lze uzavřít heslem a skrýt před vyhledávači.
+// BASIC_AUTH=uzivatel:heslo zapne přihlášení prohlížeče; NOINDEX=1 (nebo zapnutý BASIC_AUTH) přidá X-Robots-Tag.
+if (process.env.BASIC_AUTH || process.env.NOINDEX === '1') {
+  const crypto = require('node:crypto');
+  const expected = process.env.BASIC_AUTH ? Buffer.from(process.env.BASIC_AUTH) : null;
+  app.use((req, res, next) => {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    if (!expected) return next();
+    const m = /^Basic\s+(.+)$/i.exec(req.headers.authorization || '');
+    const got = m ? Buffer.from(Buffer.from(m[1], 'base64').toString('utf8')) : Buffer.alloc(0);
+    if (got.length === expected.length && crypto.timingSafeEqual(got, expected)) return next();
+    res.setHeader('WWW-Authenticate', 'Basic realm="Testovaci verze", charset="UTF-8"');
+    res.status(401).send('Testovací verze – vyžadováno přihlášení.');
+  });
+}
 app.use(express.json({ limit: '1mb' }));
 app.use(loadUser);
 app.use(loadCustomer);
@@ -30,7 +45,10 @@ app.use('/api', (req, _res, next) => {
     if (origin) {
       let host = null;
       try { host = new URL(origin).host; } catch { /* neplatná hlavička Origin */ }
-      if (host !== req.headers.host) return next(new HttpError(403, 'Požadavek z cizího původu.'));
+      // za důvěryhodnou proxy (tunel, nginx) může veřejný název hostitele přijít v X-Forwarded-Host
+      const allowed = [req.headers.host];
+      if (app.get('trust proxy') && req.headers['x-forwarded-host']) allowed.push(String(req.headers['x-forwarded-host']).split(',')[0].trim());
+      if (!host || !allowed.includes(host)) return next(new HttpError(403, 'Požadavek z cizího původu.'));
     }
   }
   next();

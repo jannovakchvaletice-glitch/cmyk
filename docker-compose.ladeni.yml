@@ -1,0 +1,34 @@
+# Ladicí nasazení zdarma: aplikace + dočasný tunel Cloudflare (Quick Tunnel, bez účtu a bez domény).
+#
+# Spuštění (Windows PowerShell; heslo zvolte vlastní):
+#   $env:BASIC_AUTH="tester:Zvolte-Silne-Heslo"; docker compose -f docker-compose.ladeni.yml up --build
+# Spuštění (Linux/macOS):
+#   BASIC_AUTH='tester:Zvolte-Silne-Heslo' docker compose -f docker-compose.ladeni.yml up --build
+#
+# Veřejná adresa https://<náhodné-slovo>.trycloudflare.com se vypíše v logu služby "tunnel"
+# (a po každém restartu tunelu je jiná). Podrobnosti: docs/ladici-nasazeni.md
+
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      BASIC_AUTH: ${BASIC_AUTH:?Nastavte proměnnou BASIC_AUTH ve tvaru uzivatel:heslo}
+      NOINDEX: "1"
+      TRUST_PROXY: "loopback,uniquelocal"   # požadavky přicházejí z kontejneru tunelu v interní síti Dockeru
+      COOKIE_SECURE: "1"                     # tunel běží přes HTTPS
+      SCHEDULER: "1"
+    volumes:
+      - cmyk-data:/data                      # databáze a nahrané soubory přežijí restart i aktualizaci
+    ports:
+      - "127.0.0.1:3000:3000"                # místní přístup jen z tohoto počítače
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://app:3000
+    depends_on:
+      - app
+
+volumes:
+  cmyk-data:
